@@ -10,7 +10,7 @@ from pathlib import Path
 
 import rclpy
 from arena_rclpy_mixins.params import Param, declare
-from geometry_msgs.msg import TwistStamped
+from geometry_msgs.msg import Twist, TwistStamped
 from moveit_msgs.srv import ServoCommandType
 from rclpy.duration import Duration
 from rclpy.node import Node
@@ -60,7 +60,7 @@ class LeverDoorOpener(Node):
         self._metrics_path = declare(self, Param[str]("metrics_file", "/opt/arena_ws/data/lever_door_metrics.json", "Metrics JSON output path.")).value
 
         self._servo_pub = self.create_publisher(TwistStamped, f"{robot_ns}/servo_node/delta_twist_cmds", 10)
-        self._cmd_vel_pub = self.create_publisher(TwistStamped, f"{robot_ns}/platform_velocity_controller/cmd_vel", 10)
+        self._cmd_vel_pub = self.create_publisher(Twist, f"{robot_ns}/cmd_vel", 10)
         self._switch_type_cli = self.create_client(ServoCommandType, f"{robot_ns}/servo_node/switch_command_type")
 
         self.create_subscription(Contacts, f"{robot_ns}/arm/contact", self._on_contact, 10)
@@ -238,10 +238,8 @@ class LeverDoorOpener(Node):
         self._servo_pub.publish(msg)
 
     def _send_base_vel(self, vx: float, vy: float = 0.0, wz: float = 0.0) -> None:
-        msg = TwistStamped()
-        msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frame_id = "base_link"
-        msg.twist.linear.x, msg.twist.linear.y, msg.twist.angular.z = vx, vy, wz
+        msg = Twist()
+        msg.linear.x, msg.linear.y, msg.angular.z = vx, vy, wz
         self._cmd_vel_pub.publish(msg)
 
     def _stop_arm(self) -> None:
