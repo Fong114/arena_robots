@@ -14,6 +14,7 @@ from geometry_msgs.msg import Twist, TwistStamped
 from moveit_msgs.srv import ServoCommandType
 from rclpy.duration import Duration
 from rclpy.node import Node
+from rclpy.task import Future
 from rclpy.time import Time
 from ros_gz_interfaces.msg import Contacts
 from std_srvs.srv import Trigger
@@ -85,10 +86,14 @@ class LeverDoorOpener(Node):
         self.get_logger().info("LeverDoorOpener ready. Trigger ~/open to start.")
 
     def _activate_servo_twist(self) -> None:
-        if self._switch_type_cli.wait_for_service(timeout_sec=0.5):
-            req = ServoCommandType.Request()
-            req.command_type = ServoCommandType.Request.TWIST
-            self._switch_type_cli.call_async(req)
+        req = ServoCommandType.Request()
+        req.command_type = ServoCommandType.Request.TWIST
+        self._switch_type_cli.call_async(req).add_done_callback(self._on_servo_switched)
+
+    def _on_servo_switched(self, future: Future) -> None:
+        result = future.result()
+        if result is None or not result.success:
+            self._abort("servo refused the twist command type")
 
     def _on_contact(self, msg: Contacts) -> None:
         self._contact_force = sum(math.hypot(w.body_1_wrench.force.x, w.body_1_wrench.force.y, w.body_1_wrench.force.z) for c in msg.contacts for w in c.wrenches)
@@ -103,7 +108,10 @@ class LeverDoorOpener(Node):
 
     def _on_open(self, req: Trigger.Request, resp: Trigger.Response) -> Trigger.Response:
         del req
-        if self._phase in (Phase.IDLE, Phase.DONE, Phase.ABORTED):
+        if not self._switch_type_cli.service_is_ready():
+            resp.success = False
+            resp.message = "servo_node/switch_command_type is not available"
+        elif self._phase in (Phase.IDLE, Phase.DONE, Phase.ABORTED):
             self._stop_base()
             self._activate_servo_twist()
             self._transition(Phase.APPROACH_ABOVE, "Arm opening sequence started")
