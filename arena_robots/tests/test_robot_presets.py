@@ -10,7 +10,7 @@ from arena_robots.Robot import RobotIdentifier
 from arena_robots.SetupFile import Config
 
 ROBOTS_DIR = Path(__file__).resolve().parents[1] / "robots"
-PRESETS = {"rbvogui_plus": ("rbvogui", "arm0"), "rbkairos_plus": ("rbkairos", "arm_mount"), "ridgeback_plus": ("ridgeback", "arm_mount")}
+PRESETS = {"rbvogui_plus": ("rbvogui", "arm0", "ur5e"), "rbkairos_plus": ("rbkairos", "arm_mount", "ur5e"), "ridgeback_plus": ("ridgeback", "arm_mount", "ur5e[moveit.servo.enabled=true]")}
 
 
 class TestShippedPresets:
@@ -18,14 +18,14 @@ class TestShippedPresets:
     def test_a_preset_directory_holds_only_its_preset_file(self, name: str) -> None:
         assert [path.name for path in (ROBOTS_DIR / name).iterdir()] == [FILE_NAME]
 
-    @pytest.mark.parametrize(("name", "base"), [(name, base) for name, (base, _) in PRESETS.items()])
-    def test_the_preset_names_its_base_robot_and_places_an_ur5e(self, name: str, base: str) -> None:
+    @pytest.mark.parametrize(("name", "base", "arm"), [(name, base, arm) for name, (base, _, arm) in PRESETS.items()])
+    def test_the_preset_names_its_base_robot_and_places_an_ur5e(self, name: str, base: str, arm: str) -> None:
         preset = lookup(name)
         assert preset is not None
-        assert (preset.robot, preset.parts, preset.caps) == (base, {"arm": ["ur5e"]}, {})
+        assert (preset.robot, preset.parts, preset.caps) == (base, {"arm": [arm]}, {})
 
     @pytest.mark.requires_installed("arm/ur")
-    @pytest.mark.parametrize(("name", "base", "mount"), [pytest.param(name, base, mount, marks=pytest.mark.requires_installed(base)) for name, (base, mount) in PRESETS.items()])
+    @pytest.mark.parametrize(("name", "base", "mount"), [pytest.param(name, base, mount, marks=pytest.mark.requires_installed(base)) for name, (base, mount, _) in PRESETS.items()])
     def test_the_expanded_instance_places_the_ur5e_on_the_arm_mount(self, name: str, base: str, mount: str) -> None:
         (config,) = Config.parse(name)
         view = RobotIdentifier(config.robot).resolve_sync()

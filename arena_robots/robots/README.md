@@ -389,6 +389,8 @@ and `ur` components do the same under `components/arm`, their `joint_limits.yaml
 An SRDF composed from placement fragments also disables every joint's parent and child link
 and every two links of one rigid body, both read off the rendered URDF.
 
+An optional `moveit.servo` mapping holds MoveIt Servo parameters, and its `enabled: true` (off in the `ur` component, on in the `ridgeback_plus` preset through `ur5e[moveit.servo.enabled=true]`) launches a servo node with the moveit adapter, the move group, frames and output topic derived from the arm cap.
+
 The pipelines of a block without `package` are OMPL (the default) and Pilz, which `motion: linear`
 reaches use. `moveit.cartesian_limits` sets the Pilz limits per arm over the defaults
 `max_trans_vel: 0.5`, `max_trans_acc: 1.0`, `max_trans_dec: -1.0`, `max_rot_vel: 1.57`. Four

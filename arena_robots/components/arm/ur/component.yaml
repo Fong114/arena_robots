@@ -75,6 +75,14 @@ caps:
       safety_limits: true
       mount: "${mount}"
       parent: "${parent}"
+    servo:
+      enabled: false
+      command_in_type: speed_units
+      publish_period: 0.01
+      check_collisions: true
+      lower_singularity_threshold: 40.0
+      hard_stop_singularity_threshold: 80.0
+      leaving_singularity_threshold_multiplier: 2.0
   workspace:
     type: box
     frame: "${prefix}${parent}"

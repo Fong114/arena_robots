@@ -239,6 +239,33 @@ def _controller_params(arm: ArmSpec) -> dict[str, object]:
     }
 
 
+def build_servo_params(robot_name: str, tf_prefix: str = "", request: InstanceRequest | None = None, instance: str | None = None) -> dict[str, object] | None:
+    """MoveIt Servo parameters for a robot whose arm cap enables `moveit.servo`, None otherwise."""
+    robot = arena_robots.Robot.RobotIdentifier(robot_name).resolve_sync()
+    caps = (request if request is not None else InstanceRequest()).caps_of(robot)
+    if "arm" not in caps.available:
+        return None
+
+    arms = caps.arm
+    if arms is None:
+        raise ValueError(f"{robot_name}: arm cap required but absent")
+    _, arm = _select_arm(robot_name, arms, instance)
+
+    servo = (arm.raw.get("moveit") or {}).get("servo")
+    if not isinstance(servo, dict) or not servo.get("enabled"):
+        return None
+    return {
+        "move_group_name": arm.planning_group or arm.name,
+        "planning_frame": f"{tf_prefix}{arm.base_link}",
+        "ee_frame_name": f"{tf_prefix}{arm.tip_link}",
+        "command_out_type": "trajectory_msgs/JointTrajectory",
+        "command_out_topic": f"{arm.controller}/joint_trajectory",
+        "joint_topic": "joint_states",
+        "is_primary_planning_scene_monitor": False,
+        **{key: value for key, value in servo.items() if key != "enabled"},
+    }
+
+
 def build_moveit_params(robot_name: str, tf_prefix: str = "", request: InstanceRequest | None = None, instance: str | None = None) -> dict[str, object] | None:
     """Return a flat parameter dict (URDF, SRDF, kinematics, joint limits,
     arm controller mapping) for ``robot_name`` if it advertises ``arm`` with a

@@ -427,3 +427,39 @@ class TestBuildMoveitParamsUrKeepsWorking:
         joints = _controller_joints(params, "arm_controller")
         assert joints[0] == "robot_arm_shoulder_pan_joint"
         assert len(joints) == 6
+
+
+def _preset_request(name: str) -> tuple[str, InstanceRequest]:
+    from arena_robots.Robot import RobotIdentifier
+    from arena_robots.SetupFile import Config
+
+    (config,) = Config.parse(name)
+    return config.robot, InstanceRequest.of(RobotIdentifier(config.robot).resolve_sync(), config)
+
+
+class TestBuildServoParams:
+    """A servo node runs only for an arm whose cap enables `moveit.servo`."""
+
+    @pytest.mark.requires_installed("ridgeback", "arm/ur")
+    def test_the_ridgeback_plus_preset_enables_servo_on_its_arm(self) -> None:
+        from arena_robots.moveit_factory import build_servo_params
+
+        robot, request = _preset_request("ridgeback_plus")
+        params = build_servo_params(robot, tf_prefix="env_0/ridgeback/", request=request)
+        assert params is not None
+        assert "enabled" not in params
+        assert params["command_in_type"] == "speed_units"
+        assert params["move_group_name"] == "arm_manipulator"
+        assert params["ee_frame_name"] == "env_0/ridgeback/arm_tool0"
+        assert params["command_out_topic"] == "arm_controller/joint_trajectory"
+
+    @pytest.mark.requires_installed("rbvogui", "arm/ur")
+    def test_an_ur_arm_without_the_opt_in_runs_no_servo(self) -> None:
+        from arena_robots.moveit_factory import build_servo_params
+
+        assert build_servo_params("rbvogui", request=_RBVOGUI_ARM) is None
+
+    def test_a_robot_without_an_arm_runs_no_servo(self) -> None:
+        from arena_robots.moveit_factory import build_servo_params
+
+        assert build_servo_params("jackal") is None
