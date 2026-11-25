@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import time
+from collections import deque
 from enum import Enum, auto
 from pathlib import Path
 
@@ -37,6 +38,7 @@ class LeverDoorOpener(Node):
 
     MAX_HANDLE_FORCE_N: float = 22.0
     MAX_CONTACT_SPEED_MPS: float = 0.05
+    FORCE_WINDOW_S: float = 0.2
 
     def __init__(self) -> None:
         super().__init__("lever_door_opener")
@@ -74,7 +76,9 @@ class LeverDoorOpener(Node):
 
         self._phase = Phase.IDLE
         self._phase_start: float = 0.0
+        self._contact_data = False
         self._contact_force: float = 0.0
+        self._force_window: deque[tuple[float, float]] = deque()
         self._peak_force: float = 0.0
         self._contact_speed: float | None = None
         self._last_ee_pos: tuple[float, float, float] | None = None
@@ -96,9 +100,14 @@ class LeverDoorOpener(Node):
             self._abort("servo refused the twist command type")
 
     def _on_contact(self, msg: Contacts) -> None:
+        self._contact_data = True
         self._contact_force = sum(math.hypot(w.body_1_wrench.force.x, w.body_1_wrench.force.y, w.body_1_wrench.force.z) for c in msg.contacts for w in c.wrenches)
-        if self._phase == Phase.DESCEND_AND_PRESS:
-            self._peak_force = max(self._peak_force, self._contact_force)
+        stamp = Time.from_msg(msg.header.stamp).nanoseconds * 1e-9
+        self._force_window.append((stamp, self._contact_force))
+        while self._force_window[0][0] < stamp - self.FORCE_WINDOW_S:
+            self._force_window.popleft()
+        if self._phase not in (Phase.IDLE, Phase.DONE, Phase.ABORTED):
+            self._peak_force = max(self._peak_force, sum(force for _, force in self._force_window) / len(self._force_window))
 
     def _transition(self, phase: Phase, msg: str = "") -> None:
         self._phase = phase
@@ -116,10 +125,12 @@ class LeverDoorOpener(Node):
             self._activate_servo_twist()
             self._transition(Phase.APPROACH_ABOVE, "Arm opening sequence started")
             self._peak_force = 0.0
+            self._force_window.clear()
             self._contact_speed = None
             self._push_start_ee = None
             self._push_start_base_x = None
             self._arm_approach_start = None
+            self._contact_data = False
             resp.success = True
             resp.message = "Arm opening sequence started"
         else:
@@ -266,14 +277,16 @@ class LeverDoorOpener(Node):
         self._phase = Phase.ABORTED
 
     def _report_and_save_metrics(self) -> None:
-        speed_ok = (self._contact_speed <= self.MAX_CONTACT_SPEED_MPS) if self._contact_speed is not None else True
-        force_ok = self._peak_force <= self.MAX_HANDLE_FORCE_N
+        touched = self._contact_data and self._contact_speed is not None
+        force_ok = touched and self._peak_force <= self.MAX_HANDLE_FORCE_N
+        speed_ok = touched and self._contact_speed is not None and self._contact_speed <= self.MAX_CONTACT_SPEED_MPS
         is_success = force_ok and speed_ok
+        reason = "" if touched else ("no contact data" if not self._contact_data else "no contact detected")
 
         self.get_logger().info("=== Lever Door Opening Finished ===")
         self.get_logger().info(f"Peak Handle Force: {self._peak_force:.2f} N (Limit: {self.MAX_HANDLE_FORCE_N} N) -> {'PASS' if force_ok else 'FAIL'}")
         self.get_logger().info(f"Contact Speed: {self._contact_speed or 0.0:.4f} m/s (Limit: {self.MAX_CONTACT_SPEED_MPS} m/s) -> {'PASS' if speed_ok else 'FAIL'}")
-        self.get_logger().info(f"Overall Verdict: {'SUCCESS' if is_success else 'FAIL'}")
+        self.get_logger().info(f"Overall Verdict: {'SUCCESS' if is_success else 'FAIL'}{f' ({reason})' if reason else ''}")
 
         metrics = {
             "peak_handle_force_n": round(self._peak_force, 3),
@@ -283,6 +296,7 @@ class LeverDoorOpener(Node):
             "max_allowed_speed_mps": self.MAX_CONTACT_SPEED_MPS,
             "speed_pass": speed_ok,
             "verdict": "SUCCESS" if is_success else "FAIL",
+            "reason": reason,
         }
         try:
             out_file = Path(self._metrics_path)
