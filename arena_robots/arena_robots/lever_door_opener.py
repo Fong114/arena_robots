@@ -201,7 +201,7 @@ class LeverDoorOpener(Node):
                 if self._arm_approach_start is None:
                     self._arm_approach_start = now
                 target = (self._lever_xyz[0], self._lever_xyz[1], self._lever_xyz[2] + self._approach_clearance)
-                dist = self._move_towards(target, ee, speed=2.5)
+                dist = self._move_towards(target, ee, speed=min(0.15, 2.0 * math.dist(target, ee)))
                 if dist < 0.035 or (now - self._arm_approach_start > 4.0 and dist < 0.06):
                     self._stop_all()
                     self._transition(Phase.DESCEND_AND_PRESS, f"Above lever (dist={dist:.3f}m). Descending...")
@@ -239,7 +239,7 @@ class LeverDoorOpener(Node):
                 self._stop_arm()
                 self._transition(Phase.DRIVE_THROUGH, "Arm fully retracted. Driving through open door into room...")
             else:
-                self._send_door_servo_vel(-2.5, 0.0, 1.8)
+                self._send_door_servo_vel(-0.15, 0.0, 0.12)
 
         elif self._phase == Phase.DRIVE_THROUGH:
             self._stop_arm()
