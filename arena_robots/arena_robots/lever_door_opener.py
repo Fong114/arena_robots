@@ -97,7 +97,6 @@ class LeverDoorOpener(Node):
         self._last_ee_time: float = 0.0
         self._ee_speed: float = 0.0
         self._push_start_ee: tuple[float, float, float] | None = None
-        self._push_start_base_x: float | None = None
         self._arm_approach_start: float | None = None
 
         self.get_logger().info("LeverDoorOpener ready. Trigger ~/open to start.")
@@ -141,7 +140,6 @@ class LeverDoorOpener(Node):
             self._force_window.clear()
             self._contact_speed = None
             self._push_start_ee = None
-            self._push_start_base_x = None
             self._arm_approach_start = None
             self._contact_data = False
             self._base_parked = False
@@ -187,6 +185,8 @@ class LeverDoorOpener(Node):
         base_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         base_along, base_lateral = self._door_coords(base_tf.transform.translation.x, base_tf.transform.translation.y)
         heading_error = _wrap(base_yaw - self._door_yaw)
+        ee_along, ee_lateral = self._door_coords(ee[0], ee[1])
+        lever_lateral = self._door_coords(self._lever_xyz[0], self._lever_xyz[1])[1]
         steer = max(-0.4, min(0.4, -2.5 * heading_error - 1.5 * base_lateral))
 
         if self._last_ee_pos is None or ee_time > self._last_ee_time:
@@ -216,30 +216,37 @@ class LeverDoorOpener(Node):
 
         elif self._phase == Phase.DESCEND_AND_PRESS:
             self._stop_base()
-
-            if self._contact_speed is None:
-                press_speed = 0.035
-            elif self._contact_force < 6.0:
-                press_speed = 0.15
-            elif self._contact_force < 12.0:
-                press_speed = 0.05
-            elif self._contact_force < 15.0:
-                press_speed = 0.015
-            else:
+            press_speed = 0.03 if self._contact_force < 18.0 else 0.015
+            if self._contact_force >= self.MAX_HANDLE_FORCE_N:
                 press_speed = 0.0
 
             descent = self._lever_xyz[2] - ee[2]
-            if descent >= 0.050 or (descent >= 0.045 and self._contact_force >= 10.0):
+            if descent >= 0.065 or (now - self._phase_start > 5.0 and descent >= 0.040):
                 self._stop_arm()
-                self._transition(Phase.RETRACT_ARM, f"Lever unlatched ({descent * 100:.1f}cm). Retracting arm before driving...")
-            elif now - self._phase_start > 5.5:
+                self._push_start_ee = ee
+                self._transition(Phase.PUSH_DOOR, f"Lever pressed ({descent * 100:.1f}cm). Pushing door open...")
+            elif now - self._phase_start > 5.0:
                 self._abort(f"Could not press lever: descent={descent * 100:.1f}cm")
             else:
                 self._send_servo_vel_raw(0.0, 0.0, -press_speed)
 
         elif self._phase == Phase.PUSH_DOOR:
-            self._stop_arm()
-            self._transition(Phase.RETRACT_ARM, "Retracting arm...")
+            assert self._push_start_ee is not None
+            pushed = ee_along - self._door_coords(self._push_start_ee[0], self._push_start_ee[1])[0]
+            if pushed >= self._push_distance:
+                self._stop_all()
+                self._transition(Phase.RETRACT_ARM, "Door pushed open. Retracting arm...")
+            elif now - self._phase_start > 4.5:
+                if pushed >= 0.25:
+                    self._stop_all()
+                    self._transition(Phase.RETRACT_ARM, f"Door open ({pushed * 100:.1f}cm). Retracting arm...")
+                else:
+                    self._abort(f"Door failed to open (pushed only {pushed * 100:.1f}cm). Stopped.")
+            else:
+                self._send_base_vel(0.12, 0.0, steer)
+                vl_arm = max(-0.1, min(0.1, -1.5 * (ee_lateral - lever_lateral)))
+                vz_arm = max(-0.08, min(0.08, -2.0 * (ee[2] - (self._lever_xyz[2] - 0.07))))
+                self._send_door_servo_vel(0.10, vl_arm, vz_arm)
 
         elif self._phase == Phase.RETRACT_ARM:
             self._stop_base()
@@ -247,7 +254,7 @@ class LeverDoorOpener(Node):
                 self._stop_arm()
                 self._transition(Phase.DRIVE_THROUGH, "Arm fully retracted. Driving through open door into room...")
             else:
-                self._send_door_servo_vel(-0.15, 0.0, 0.12)
+                self._send_door_servo_vel(-0.15, 0.0, 0.15)
 
         elif self._phase == Phase.DRIVE_THROUGH:
             self._stop_arm()
