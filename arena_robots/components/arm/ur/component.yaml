@@ -20,6 +20,17 @@ xacro:
 frames:
   tip: "${prefix}${mount}_tool0"
 
+sensor:
+  gz:
+    - name: "${name:-${mount}}_tool_contact"
+      type: contact
+      topic: "${topic:-${mount}}/contact"
+      frame: "${prefix}${mount}_wrist_3_link"
+      sensor: "${prefix}${mount}_tool_contact"
+      define:
+        collision: "${prefix}${mount}_wrist_3_link_collision"
+        update_rate: 50
+
 ros2_control:
   joints:
     - name: "${prefix}${mount}_shoulder_pan_joint"
@@ -55,6 +66,7 @@ control:
     command_interfaces: [position]
     state_interfaces: [position, velocity]
     state_publish_rate: 50.0
+    allow_nonzero_velocity_at_trajectory_end: true
     action_monitor_rate: 20.0
 
 caps:
