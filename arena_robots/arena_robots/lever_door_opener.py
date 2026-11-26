@@ -22,6 +22,10 @@ from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
 
 
+def _wrap(angle: float) -> float:
+    return math.atan2(math.sin(angle), math.cos(angle))
+
+
 class Phase(Enum):
     IDLE = auto()
     APPROACH_ABOVE = auto()
@@ -39,6 +43,7 @@ class LeverDoorOpener(Node):
     MAX_HANDLE_FORCE_N: float = 22.0
     MAX_CONTACT_SPEED_MPS: float = 0.05
     FORCE_WINDOW_S: float = 0.2
+    BASE_RUN_IN_M: float = 0.25
 
     def __init__(self) -> None:
         super().__init__("lever_door_opener", parameter_overrides=[Parameter("use_sim_time", value=True)])
@@ -82,6 +87,8 @@ class LeverDoorOpener(Node):
         self._phase_start: float = 0.0
         self._contact_data = False
         self._base_parked = False
+        self._base_at_point = False
+        self._base_aligned = False
         self._contact_force: float = 0.0
         self._force_window: deque[tuple[float, float]] = deque()
         self._peak_force: float = 0.0
@@ -138,6 +145,8 @@ class LeverDoorOpener(Node):
             self._arm_approach_start = None
             self._contact_data = False
             self._base_parked = False
+            self._base_at_point = False
+            self._base_aligned = False
             resp.success = True
             resp.message = "Arm opening sequence started"
         else:
@@ -177,8 +186,8 @@ class LeverDoorOpener(Node):
         q = base_tf.transform.rotation
         base_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         base_along, base_lateral = self._door_coords(base_tf.transform.translation.x, base_tf.transform.translation.y)
-        heading_error = math.atan2(math.sin(base_yaw - self._door_yaw), math.cos(base_yaw - self._door_yaw))
-        wz_lock = max(-0.4, min(0.4, -2.5 * heading_error))
+        heading_error = _wrap(base_yaw - self._door_yaw)
+        steer = max(-0.4, min(0.4, -2.5 * heading_error - 1.5 * base_lateral))
 
         if self._last_ee_pos is None or ee_time > self._last_ee_time:
             if self._last_ee_pos is not None:
@@ -191,11 +200,8 @@ class LeverDoorOpener(Node):
             self.get_logger().info(f"Contact detected at speed: {speed:.4f} m/s")
 
         if self._phase == Phase.APPROACH_ABOVE:
-            self._base_parked = self._base_parked or (abs(base_along + self._base_standoff) < 0.03 and abs(base_lateral) < 0.03)
             if not self._base_parked:
-                base_va = max(-0.20, min(0.20, 0.8 * (-self._base_standoff - base_along)))
-                base_vl = max(-0.15, min(0.15, -0.8 * base_lateral))
-                self._send_door_base_vel(base_va, base_vl, base_yaw, wz_lock)
+                self._park_base(base_along, base_lateral, base_yaw, heading_error, steer)
                 self._stop_arm()
                 self._arm_approach_start = None
             else:
@@ -250,8 +256,7 @@ class LeverDoorOpener(Node):
                 self._transition(Phase.DONE)
                 self._report_and_save_metrics()
             else:
-                base_vl = max(-0.15, min(0.15, -0.8 * base_lateral))
-                self._send_door_base_vel(0.35, base_vl, base_yaw, wz_lock)
+                self._send_base_vel(0.35, 0.0, steer)
 
     def _door_coords(self, x: float, y: float) -> tuple[float, float]:
         dx, dy = x - self._door_center[0], y - self._door_center[1]
@@ -262,10 +267,26 @@ class LeverDoorOpener(Node):
         cos_yaw, sin_yaw = math.cos(self._door_yaw), math.sin(self._door_yaw)
         self._send_servo_vel_raw(along * cos_yaw - lateral * sin_yaw, along * sin_yaw + lateral * cos_yaw, vz)
 
-    def _send_door_base_vel(self, along: float, lateral: float, base_yaw: float, wz: float) -> None:
-        heading = self._door_yaw - base_yaw
-        cos_h, sin_h = math.cos(heading), math.sin(heading)
-        self._send_base_vel(along * cos_h - lateral * sin_h, along * sin_h + lateral * cos_h, wz)
+    def _park_base(self, base_along: float, base_lateral: float, base_yaw: float, heading_error: float, steer: float) -> None:
+        to_along, to_lateral = -self._base_standoff - self.BASE_RUN_IN_M - base_along, -base_lateral
+        dist = math.hypot(to_along, to_lateral)
+        self._base_at_point = self._base_at_point or dist < 0.03
+        if not self._base_at_point:
+            error = _wrap(self._door_yaw + math.atan2(to_lateral, to_along) - base_yaw)
+            direction = 1.0
+            if abs(error) > math.pi / 2:
+                error, direction = _wrap(error - math.pi), -1.0
+            self._send_base_vel(direction * min(0.2, 0.8 * dist) * max(0.0, math.cos(error)), 0.0, max(-0.5, min(0.5, 2.0 * error)))
+            return
+        self._base_aligned = self._base_aligned or abs(heading_error) < 0.02
+        remaining = -self._base_standoff - base_along
+        if not self._base_aligned:
+            self._send_base_vel(0.0, 0.0, max(-0.4, min(0.4, -2.5 * heading_error)))
+        elif remaining > 0.01:
+            self._send_base_vel(max(0.03, min(0.12, 0.8 * remaining)), 0.0, steer)
+        else:
+            self._stop_base()
+            self._base_parked = True
 
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
