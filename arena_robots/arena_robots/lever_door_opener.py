@@ -48,9 +48,9 @@ class LeverDoorOpener(Node):
     def __init__(self) -> None:
         super().__init__("lever_door_opener", parameter_overrides=[Parameter("use_sim_time", value=True)])
 
-        robot_ns = declare(self, Param[str]("robot_namespace", "/arena/env_0/arena_env_node/ridgeback_plus", "ROS namespace of the robot.")).value.rstrip("/")
+        robot_ns = declare(self, Param[str]("robot_namespace", "/arena/env_0/arena_env_node/ridgeback", "ROS namespace of the robot.")).value.rstrip("/")
         env_prefix = declare(self, Param[str]("env_frame_prefix", "env_0", "Environment TF prefix.")).value.strip("/")
-        robot_prefix = declare(self, Param[str]("robot_frame_prefix", "env_0/ridgeback_plus", "Robot TF frame prefix.")).value.strip("/")
+        robot_prefix = declare(self, Param[str]("robot_frame_prefix", "env_0/ridgeback", "Robot TF frame prefix.")).value.strip("/")
 
         self._ref_frame = declare(self, Param[str]("reference_frame", f"{env_prefix}/map", "Reference TF frame.")).value.strip("/")
         self._ee_frame = declare(self, Param[str]("ee_frame", f"{robot_prefix}/arm_tool0", "End-effector TF frame.")).value.strip("/")
