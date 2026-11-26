@@ -81,6 +81,7 @@ class LeverDoorOpener(Node):
         self._phase = Phase.IDLE
         self._phase_start: float = 0.0
         self._contact_data = False
+        self._base_parked = False
         self._contact_force: float = 0.0
         self._force_window: deque[tuple[float, float]] = deque()
         self._peak_force: float = 0.0
@@ -136,6 +137,7 @@ class LeverDoorOpener(Node):
             self._push_start_base_x = None
             self._arm_approach_start = None
             self._contact_data = False
+            self._base_parked = False
             resp.success = True
             resp.message = "Arm opening sequence started"
         else:
@@ -189,8 +191,8 @@ class LeverDoorOpener(Node):
             self.get_logger().info(f"Contact detected at speed: {speed:.4f} m/s")
 
         if self._phase == Phase.APPROACH_ABOVE:
-            base_arrived = abs(base_along + self._base_standoff) < 0.03 and abs(base_lateral) < 0.03
-            if not base_arrived:
+            self._base_parked = self._base_parked or (abs(base_along + self._base_standoff) < 0.03 and abs(base_lateral) < 0.03)
+            if not self._base_parked:
                 base_va = max(-0.20, min(0.20, 0.8 * (-self._base_standoff - base_along)))
                 base_vl = max(-0.15, min(0.15, -0.8 * base_lateral))
                 self._send_door_base_vel(base_va, base_vl, base_yaw, wz_lock)
