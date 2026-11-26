@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import time
 from collections import deque
 from enum import Enum, auto
 from pathlib import Path
@@ -15,6 +14,7 @@ from geometry_msgs.msg import Twist, TwistStamped
 from moveit_msgs.srv import ServoCommandType
 from rclpy.duration import Duration
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.task import Future
 from rclpy.time import Time
 from ros_gz_interfaces.msg import Contacts
@@ -41,7 +41,7 @@ class LeverDoorOpener(Node):
     FORCE_WINDOW_S: float = 0.2
 
     def __init__(self) -> None:
-        super().__init__("lever_door_opener")
+        super().__init__("lever_door_opener", parameter_overrides=[Parameter("use_sim_time", value=True)])
 
         robot_ns = declare(self, Param[str]("robot_namespace", "/arena/env_0/arena_env_node/ridgeback_plus", "ROS namespace of the robot.")).value.rstrip("/")
         env_prefix = declare(self, Param[str]("env_frame_prefix", "env_0", "Environment TF prefix.")).value.strip("/")
@@ -83,6 +83,7 @@ class LeverDoorOpener(Node):
         self._contact_speed: float | None = None
         self._last_ee_pos: tuple[float, float, float] | None = None
         self._last_ee_time: float = 0.0
+        self._ee_speed: float = 0.0
         self._push_start_ee: tuple[float, float, float] | None = None
         self._push_start_base_x: float | None = None
         self._arm_approach_start: float | None = None
@@ -111,7 +112,7 @@ class LeverDoorOpener(Node):
 
     def _transition(self, phase: Phase, msg: str = "") -> None:
         self._phase = phase
-        self._phase_start = time.monotonic()
+        self._phase_start = self._now()
         if msg:
             self.get_logger().info(msg)
 
@@ -150,10 +151,11 @@ class LeverDoorOpener(Node):
         if self._phase in (Phase.IDLE, Phase.DONE, Phase.ABORTED):
             return
 
-        now = time.monotonic()
+        now = self._now()
         try:
             ee_tf = self._tf.lookup_transform(self._ref_frame, self._ee_frame, Time(), timeout=Duration(seconds=0.05))
             ee = (ee_tf.transform.translation.x, ee_tf.transform.translation.y, ee_tf.transform.translation.z)
+            ee_time = Time.from_msg(ee_tf.header.stamp).nanoseconds * 1e-9
         except TransformException:
             if now - self._phase_start > 5.0 and self._phase != Phase.DRIVE_THROUGH:
                 self._abort("TF lookup timeout")
@@ -169,11 +171,11 @@ class LeverDoorOpener(Node):
             pass
         wz_lock = max(-0.4, min(0.4, -2.5 * base_yaw))
 
-        speed = 0.0
-        if self._last_ee_pos and self._last_ee_time > 0:
-            dt = max(now - self._last_ee_time, 1e-4)
-            speed = math.dist(ee, self._last_ee_pos) / dt
-        self._last_ee_pos, self._last_ee_time = ee, now
+        if self._last_ee_pos is None or ee_time > self._last_ee_time:
+            if self._last_ee_pos is not None:
+                self._ee_speed = math.dist(ee, self._last_ee_pos) / (ee_time - self._last_ee_time)
+            self._last_ee_pos, self._last_ee_time = ee, ee_time
+        speed = self._ee_speed
 
         if self._phase == Phase.DESCEND_AND_PRESS and self._contact_force > 0.5 and self._contact_speed is None:
             self._contact_speed = speed
@@ -241,6 +243,9 @@ class LeverDoorOpener(Node):
             else:
                 base_vy = max(-0.15, min(0.15, 0.8 * (self._door_center_y - base_y)))
                 self._send_base_vel(0.35, base_vy, wz_lock)
+
+    def _now(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
 
     def _move_towards(self, target: tuple[float, float, float], curr: tuple[float, float, float], speed: float) -> float:
         delta = (target[0] - curr[0], target[1] - curr[1], target[2] - curr[2])
