@@ -43,7 +43,7 @@ class LeverDoorOpener(Node):
     MAX_HANDLE_FORCE_N: float = 22.0
     MAX_CONTACT_SPEED_MPS: float = 0.05
     FORCE_WINDOW_S: float = 0.2
-    BASE_RUN_IN_M: float = 0.25
+    BASE_RUN_IN_M: float = 0.6
 
     def __init__(self) -> None:
         super().__init__("lever_door_opener", parameter_overrides=[Parameter("use_sim_time", value=True)])
@@ -200,6 +200,9 @@ class LeverDoorOpener(Node):
             self.get_logger().info(f"Contact detected at speed: {speed:.4f} m/s")
 
         if self._phase == Phase.APPROACH_ABOVE:
+            if now - self._phase_start > 60.0:
+                self._abort("could not reach the lever within 60 s")
+                return
             if not self._base_parked:
                 self._park_base(base_along, base_lateral, base_yaw, heading_error, steer)
                 self._stop_arm()
@@ -213,6 +216,8 @@ class LeverDoorOpener(Node):
                 if dist < 0.035 or (now - self._arm_approach_start > 4.0 and dist < 0.06):
                     self._stop_all()
                     self._transition(Phase.DESCEND_AND_PRESS, f"Above lever (dist={dist:.3f}m). Descending...")
+                elif now - self._arm_approach_start > 10.0:
+                    self._abort(f"Arm could not reach the lever (dist={dist:.3f}m)")
 
         elif self._phase == Phase.DESCEND_AND_PRESS:
             self._stop_base()
@@ -277,7 +282,7 @@ class LeverDoorOpener(Node):
     def _park_base(self, base_along: float, base_lateral: float, base_yaw: float, heading_error: float, steer: float) -> None:
         to_along, to_lateral = -self._base_standoff - self.BASE_RUN_IN_M - base_along, -base_lateral
         dist = math.hypot(to_along, to_lateral)
-        self._base_at_point = self._base_at_point or dist < 0.03
+        self._base_at_point = self._base_at_point or dist < 0.05
         if not self._base_at_point:
             error = _wrap(self._door_yaw + math.atan2(to_lateral, to_along) - base_yaw)
             direction = 1.0
@@ -291,6 +296,9 @@ class LeverDoorOpener(Node):
             self._send_base_vel(0.0, 0.0, max(-0.4, min(0.4, -2.5 * heading_error)))
         elif remaining > 0.01:
             self._send_base_vel(max(0.03, min(0.12, 0.8 * remaining)), 0.0, steer)
+        elif abs(base_lateral) > 0.04:
+            self._base_at_point = self._base_aligned = False
+            self._stop_base()
         else:
             self._stop_base()
             self._base_parked = True
