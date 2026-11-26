@@ -54,11 +54,11 @@ class LeverDoorOpener(Node):
         door_y = declare(self, Param[float]("door_y", 2.0, "Y of the door opening's center in the reference frame.")).value
         self._door_yaw = declare(self, Param[float]("door_yaw", 0.0, "Direction the door is pushed open in the reference frame, radians.")).value
         self._door_center = (door_x, door_y)
-        self._base_standoff = declare(self, Param[float]("base_standoff", 0.55, "Distance of the base from the door plane while the arm presses the lever.")).value
+        self._base_standoff = declare(self, Param[float]("base_standoff", 0.58, "Distance of the base from the door plane while the arm presses the lever.")).value
 
         self._lever_xyz = (
-            declare(self, Param[float]("lever_x", 7.90, "Lever handle target X position.")).value,
-            declare(self, Param[float]("lever_y", 1.70, "Lever handle target Y position.")).value,
+            declare(self, Param[float]("lever_x", 7.91, "Lever handle target X position.")).value,
+            declare(self, Param[float]("lever_y", 1.71, "Lever handle target Y position.")).value,
             declare(self, Param[float]("lever_z", 1.01, "Lever handle target Z position.")).value,
         )
         self._approach_clearance = declare(self, Param[float]("approach_clearance", 0.05, "Clearance above handle.")).value
