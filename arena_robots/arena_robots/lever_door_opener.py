@@ -50,7 +50,11 @@ class LeverDoorOpener(Node):
         self._ref_frame = declare(self, Param[str]("reference_frame", f"{env_prefix}/map", "Reference TF frame.")).value.strip("/")
         self._ee_frame = declare(self, Param[str]("ee_frame", f"{robot_prefix}/arm_tool0", "End-effector TF frame.")).value.strip("/")
         self._base_frame = declare(self, Param[str]("base_frame", f"{robot_prefix}/base_link", "Robot base TF frame.")).value.strip("/")
-        self._door_center_y = declare(self, Param[float]("door_center_y", 2.0, "Center Y position of door opening.")).value
+        door_x = declare(self, Param[float]("door_x", 8.0, "X of the door opening's center in the reference frame.")).value
+        door_y = declare(self, Param[float]("door_y", 2.0, "Y of the door opening's center in the reference frame.")).value
+        self._door_yaw = declare(self, Param[float]("door_yaw", 0.0, "Direction the door is pushed open in the reference frame, radians.")).value
+        self._door_center = (door_x, door_y)
+        self._base_standoff = declare(self, Param[float]("base_standoff", 0.55, "Distance of the base from the door plane while the arm presses the lever.")).value
 
         self._lever_xyz = (
             declare(self, Param[float]("lever_x", 7.90, "Lever handle target X position.")).value,
@@ -161,15 +165,18 @@ class LeverDoorOpener(Node):
                 self._abort("TF lookup timeout")
             return
 
-        base_x, base_y, base_yaw = 7.45, 2.00, 0.0
         try:
             base_tf = self._tf.lookup_transform(self._ref_frame, self._base_frame, Time(), timeout=Duration(seconds=0.02))
-            base_x, base_y = base_tf.transform.translation.x, base_tf.transform.translation.y
-            q = base_tf.transform.rotation
-            base_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         except TransformException:
-            pass
-        wz_lock = max(-0.4, min(0.4, -2.5 * base_yaw))
+            self._stop_all()
+            if now - self._phase_start > 5.0:
+                self._abort("base TF lookup timeout")
+            return
+        q = base_tf.transform.rotation
+        base_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        base_along, base_lateral = self._door_coords(base_tf.transform.translation.x, base_tf.transform.translation.y)
+        heading_error = math.atan2(math.sin(base_yaw - self._door_yaw), math.cos(base_yaw - self._door_yaw))
+        wz_lock = max(-0.4, min(0.4, -2.5 * heading_error))
 
         if self._last_ee_pos is None or ee_time > self._last_ee_time:
             if self._last_ee_pos is not None:
@@ -182,11 +189,11 @@ class LeverDoorOpener(Node):
             self.get_logger().info(f"Contact detected at speed: {speed:.4f} m/s")
 
         if self._phase == Phase.APPROACH_ABOVE:
-            base_arrived = abs(base_x - 7.45) < 0.03 and abs(base_y - self._door_center_y) < 0.03
+            base_arrived = abs(base_along + self._base_standoff) < 0.03 and abs(base_lateral) < 0.03
             if not base_arrived:
-                base_vx = max(-0.20, min(0.20, 0.8 * (7.45 - base_x)))
-                base_vy = max(-0.15, min(0.15, 0.8 * (self._door_center_y - base_y)))
-                self._send_base_vel(base_vx, base_vy, wz_lock)
+                base_va = max(-0.20, min(0.20, 0.8 * (-self._base_standoff - base_along)))
+                base_vl = max(-0.15, min(0.15, -0.8 * base_lateral))
+                self._send_door_base_vel(base_va, base_vl, base_yaw, wz_lock)
                 self._stop_arm()
                 self._arm_approach_start = None
             else:
@@ -232,7 +239,7 @@ class LeverDoorOpener(Node):
                 self._stop_arm()
                 self._transition(Phase.DRIVE_THROUGH, "Arm fully retracted. Driving through open door into room...")
             else:
-                self._send_servo_vel_raw(-2.5, 0.0, 1.8)
+                self._send_door_servo_vel(-2.5, 0.0, 1.8)
 
         elif self._phase == Phase.DRIVE_THROUGH:
             self._stop_arm()
@@ -241,8 +248,22 @@ class LeverDoorOpener(Node):
                 self._transition(Phase.DONE)
                 self._report_and_save_metrics()
             else:
-                base_vy = max(-0.15, min(0.15, 0.8 * (self._door_center_y - base_y)))
-                self._send_base_vel(0.35, base_vy, wz_lock)
+                base_vl = max(-0.15, min(0.15, -0.8 * base_lateral))
+                self._send_door_base_vel(0.35, base_vl, base_yaw, wz_lock)
+
+    def _door_coords(self, x: float, y: float) -> tuple[float, float]:
+        dx, dy = x - self._door_center[0], y - self._door_center[1]
+        cos_yaw, sin_yaw = math.cos(self._door_yaw), math.sin(self._door_yaw)
+        return dx * cos_yaw + dy * sin_yaw, -dx * sin_yaw + dy * cos_yaw
+
+    def _send_door_servo_vel(self, along: float, lateral: float, vz: float) -> None:
+        cos_yaw, sin_yaw = math.cos(self._door_yaw), math.sin(self._door_yaw)
+        self._send_servo_vel_raw(along * cos_yaw - lateral * sin_yaw, along * sin_yaw + lateral * cos_yaw, vz)
+
+    def _send_door_base_vel(self, along: float, lateral: float, base_yaw: float, wz: float) -> None:
+        heading = self._door_yaw - base_yaw
+        cos_h, sin_h = math.cos(heading), math.sin(heading)
+        self._send_base_vel(along * cos_h - lateral * sin_h, along * sin_h + lateral * cos_h, wz)
 
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
