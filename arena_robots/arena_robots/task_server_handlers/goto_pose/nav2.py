@@ -111,7 +111,7 @@ class GotoPoseHandlerNav2(TaskHandler[GotoPose.Goal, GotoPose.Feedback, GotoPose
 
         await self._beat.acquire(await self._controller_period())
         try:
-            along = None if arena_goal.pose_tolerance < 0.0 else self._straight_distance(arena_goal)
+            along = None if arena_goal.follow else self._straight_distance(arena_goal)
             if along is not None:
                 straight = await self._drive_straight(goal_handle, along, result)
                 if straight is not None:
