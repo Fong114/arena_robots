@@ -1,0 +1,7 @@
+robot_model: g1
+base_frame: pelvis
+z_offset: 0.784
+control:
+  mode: ros2_control
+  config: package://arena_robots/robots/g1/control.yaml
+  cmd_vel_topic: cmd_vel_stamped

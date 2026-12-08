@@ -1,0 +1,199 @@
+<?xml version="1.0"?>
+<robot name="h1_2" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:macro name="h1_2_base_hw_controller" params="prefix">
+    <ros2_control name="h1_2_system" type="system">
+      <hardware>
+        <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+      </hardware>
+      <joint name="${prefix}left_hip_yaw_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_hip_pitch_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">-0.16</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_hip_roll_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_knee_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.36</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_ankle_pitch_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">-0.2</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_ankle_roll_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_hip_yaw_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_hip_pitch_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">-0.16</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_hip_roll_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_knee_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.36</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_ankle_pitch_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">-0.2</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_ankle_roll_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}torso_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_shoulder_pitch_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_shoulder_roll_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_shoulder_yaw_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_elbow_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_wrist_roll_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_wrist_pitch_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}left_wrist_yaw_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_shoulder_pitch_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_shoulder_roll_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_shoulder_yaw_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_elbow_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_wrist_roll_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_wrist_pitch_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+      <joint name="${prefix}right_wrist_yaw_joint">
+        <command_interface name="position" />
+        <state_interface name="position">
+          <param name="initial_value">0.0</param>
+        </state_interface>
+        <state_interface name="velocity" />
+      </joint>
+    </ros2_control>
+  </xacro:macro>
+</robot>

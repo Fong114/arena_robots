@@ -87,3 +87,7 @@ variants: [...]           # family component: variant names this one dir serves,
   gets OMPL defaults, a KDL solver on its group and the arm controller mapping from the factory.
   Franka Hand ships its fragment (`gripper/franka_hand/srdf`) the same way as the Robotiq one, and a
   gripper's `caps.moveit.args` (`prefix`, `mount`) render it so its `open` and `close` group states give `positions`.
+- **`lidar/mid360`** (Livox Mid-360, on `g1`, `h1` and `h1_2`): a 3D lidar simulated as 16 rings, whose
+  `<mount>_points` cloud is simulated on `<mount>/points`, and whose `<mount>_scan` on
+  `scan` is `bringup: true`, the planar scan arena_legged's `scan_projector` levels and
+  projects from that cloud.

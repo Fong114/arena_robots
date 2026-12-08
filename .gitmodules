@@ -207,3 +207,24 @@
 	update = none
 	robot = tiago
 	sparse = pal_gripper_description/meshes
+[submodule "arena_robots/robots/g1/meshes"]
+	path = arena_robots/robots/g1/meshes
+	url = https://github.com/unitreerobotics/unitree_ros.git
+	branch = master
+	update = none
+	robot = g1
+	sparse = robots/g1_description/meshes
+[submodule "arena_robots/robots/h1/meshes"]
+	path = arena_robots/robots/h1/meshes
+	url = https://github.com/unitreerobotics/unitree_ros.git
+	branch = master
+	update = none
+	robot = h1
+	sparse = robots/h1_description/meshes
+[submodule "arena_robots/robots/h1_2/meshes"]
+	path = arena_robots/robots/h1_2/meshes
+	url = https://github.com/unitreerobotics/unitree_ros.git
+	branch = master
+	update = none
+	robot = h1_2
+	sparse = robots/h1_2_description/meshes

@@ -46,6 +46,30 @@ f1tenth:
   num_beams: 1081
   range: 20.0
   update_rate: 40
+g1:
+  angle:
+    min: -3.14159
+    max: 3.14159
+    increment: 0.005817764173314432
+  num_beams: 1080
+  range: 40.0
+  update_rate: 10
+h1:
+  angle:
+    min: -3.14159
+    max: 3.14159
+    increment: 0.005817764173314432
+  num_beams: 1080
+  range: 40.0
+  update_rate: 10
+h1_2:
+  angle:
+    min: -3.14159
+    max: 3.14159
+    increment: 0.005817764173314432
+  num_beams: 1080
+  range: 40.0
+  update_rate: 10
 go1:
   angle:
     increment: 0.009817477

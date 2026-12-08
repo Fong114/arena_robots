@@ -1,0 +1,22 @@
+xacro:
+  include: "$(find arena_robots)/components/lidar/mid360/mid360.urdf.xacro"
+  macro: mid360_mount
+  attach:
+    parent_link: "${prefix}${parent}"
+    frame: "${prefix}${mount}"
+  args: {}
+sensor:
+  gz:
+    - name: "${name:-${mount}}_points"
+      type: pointcloud
+      topic: "${topic:-${mount}}/points"
+      frame: "${prefix}${mount}"
+      sensor: "${prefix}${mount}"
+    - name: "${name:-${mount}}_scan"
+      type: laserscan
+      topic: "${scan:-scan}"
+      frame: "${prefix}${mount}"
+      sensor: "${prefix}${mount}"
+      bringup: true
+power:
+  static_power_w: 6.5

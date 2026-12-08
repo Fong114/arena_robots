@@ -444,6 +444,12 @@ Every simulator spawns a joint at the `initial_value` of its ros2_control
 position state interface, so a legged robot's `urdf/base_hw/<name>.ros2_control.urdf`
 carries its standing pose there (see [`go1`](go1/urdf/base_hw/go1.ros2_control.urdf)).
 
+The Unitree humanoids [`g1`](g1/README.md), [`h1`](h1/README.md) and [`h1_2`](h1_2/README.md)
+walk under arena_legged policies. Their `config/policies/` declare `rl_gym`, the `policy`
+of their `assembly.yaml`, and `g1` also declares `rl_lab_v0`, which an instance selects as
+`robot:=g1[policy=rl_lab_v0]`. Their bringups start arena_legged's `scan_projector` and,
+unless `run_policy` is false, its `policy_runner` on the resolved variant.
+
 ### Gazebo bridge rows
 
 A robot has no bridge file. Gazebo's per-robot `parameter_bridge` takes its rows from the
@@ -560,7 +566,7 @@ for a `whole_body` policy. `RobotCaps.snapshot()` records the variant under `req
 | `urdf/<name>.urdf.xacro` | robot description; mesh refs use `package://arena_robots/robots/<name>/meshes/…` or a fixed upstream package (`package://jackal_description/…`) |
 | `meshes/` | STL/DAE/OBJ files, normally a git submodule under `github.com/arena-robots/<name>` (opt-in via `arena feature robots add <name>`) |
 | `launch/` | robot-specific launch files (e.g. nav2 overrides) |
-| `launch/bringup.launch.py` | per-robot sidecar (a legged robot's gait controller, `cmd_vel` to joint trajectories), included by `RobotManager` once per spawn inside the robot namespace in every simulator, gated only on the file existing, with launch arguments `base_frame`, `use_sim_time` and the required `urdf_path`, the served URDF of the instance (the CHAMP bringups of `a1` and `go1` read their robot description from it and also require `joints_map`, `links_map` and `gait_config`) |
+| `launch/bringup.launch.py` | per-robot sidecar (a legged robot's gait controller, `cmd_vel` to joint trajectories), included by `RobotManager` once per spawn inside the robot namespace in every simulator, gated only on the file existing, with launch arguments `base_frame`, `use_sim_time` and the required `urdf_path`, the served URDF of the instance (the CHAMP bringups of `a1` and `go1` read their robot description from it and also require `joints_map`, `links_map` and `gait_config`), and for an instance with a policy variant also `policy`, `contract_path`, `sim_tick_s` (the simulator exchange step the variant's `control_dt_s` must be a whole multiple of) and `run_policy` (false where the simulator drives the base and not the legs) |
 | `README.md` | free-form robot docs (upstream references, env vars, etc.) |
 
 ## Meshes

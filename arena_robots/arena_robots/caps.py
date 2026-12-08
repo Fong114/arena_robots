@@ -402,6 +402,14 @@ def _clamp_to_limits(data: dict[str, typing.Any], notes: list[str]) -> None:
         if (lo, hi) != (have.min, have.max):
             notes.append(f"velocity_limits.{axis} [{have.min}, {have.max}] exceeds limits.velocity.{axis} [{bound.min}, {bound.max}], clamped to [{lo}, {hi}]")
         planner[axis] = {'min': lo, 'max': hi} if isinstance(planner[axis], dict) else [lo, hi]
+    velocity = {axis: Range.from_value(bound_raw, f'limits.velocity.{axis}') for axis, bound_raw in (limits.get('velocity') or {}).items()}
+    actions = data.get('actions')
+    for action in (actions.get('discrete') or []) if isinstance(actions, dict) else []:
+        for axis, bound in velocity.items():
+            if axis in action and not bound.min <= float(action[axis]) <= bound.max:
+                clamped = min(max(float(action[axis]), bound.min), bound.max)
+                notes.append(f"actions.discrete {action.get('name')}.{axis} {action[axis]} exceeds limits.velocity.{axis} [{bound.min}, {bound.max}], clamped to {clamped}")
+                action[axis] = clamped
     planner = data.get('acceleration_limits')
     for axis, bound_raw in (limits.get('acceleration') or {}).items():
         if not isinstance(planner, dict) or axis not in planner:
