@@ -16,8 +16,9 @@ from pathlib import Path
 import attrs
 
 if typing.TYPE_CHECKING:
-    from arena_robots.assembly import RequestPart
+    from arena_robots.assembly import RequestPart, ResolvedAssembly
     from arena_robots.caps import DriveSpec
+    from arena_robots.policies import PolicyAssemblySpec
     from arena_robots.Robot import RobotView
 
 _PACKAGE_URI = "package://"
@@ -87,24 +88,72 @@ def _ensure_effort_state(root: ET.Element) -> None:
 
 _GAZEBO_ROS2_CONTROL_PLUGIN = 'gz_ros2_control/GazeboSimSystem'
 DRIVE_PARAMS = ('kp', 'kd', 'effort')
+DRIVE_TRAIN_KEYS = ('armature', 'frictionloss')
+"""Drive train terms a `drives` entry may author, written as params only where authored: the rotor inertia reflected at the joint (kg m2, kg for prismatic) and the friction loss (N m, N)."""
+LEGGED_DRIVE_LIBRARY = 'ArenaLeggedDrive'
+LEGGED_DRIVE_PLUGIN = 'arena_legged_gz::LeggedDrive'
+LEGGED_COMMAND_TOPIC = 'legged/command'
+LEGGED_STATE_TOPIC = 'legged/joint_states'
+"""Gazebo system library, plugin name and relative command topic of the PD drive that owns a policy's joints; the policy runner publishes name-keyed position targets on that topic."""
+
+
+def _apply_initial_positions(root: ET.Element, initial_positions: Mapping[str, float]) -> None:
+    """Set ros2_control position state_interface initial_value for each named joint."""
+    if not initial_positions:
+        return
+    for control in root.iter('ros2_control'):
+        for joint in control.findall('joint'):
+            name = str(joint.get('name', ''))
+            if name not in initial_positions:
+                continue
+            target = repr(float(initial_positions[name]))
+            state_if = next((el for el in joint.findall('state_interface') if el.get('name') == 'position'), None)
+            if state_if is None:
+                state_if = ET.SubElement(joint, 'state_interface', {'name': 'position'})
+            param = next((el for el in state_if.findall('param') if el.get('name') == 'initial_value'), None)
+            if param is None:
+                param = ET.SubElement(state_if, 'param', {'name': 'initial_value'})
+            param.text = target
 
 
 def _apply_drives(root: ET.Element, drives: Mapping[str, DriveSpec]) -> None:
-    """Write each drive's gains and effort limit onto its ``<ros2_control>`` joint, and swap its position command interface for effort when the PD controller commands it."""
+    """Write each drive's gains, effort limit and authored drive train terms onto its ``<ros2_control>`` joint, and swap its position command interface for effort when the PD controller commands it."""
     for control in root.iter('ros2_control'):
         for joint in control.findall('joint'):
             drive = drives.get(str(joint.get('name')))
             if drive is None:
                 continue
-            for param in [el for el in joint.findall('param') if el.get('name') in DRIVE_PARAMS]:
+            for param in [el for el in joint.findall('param') if el.get('name') in (*DRIVE_PARAMS, *DRIVE_TRAIN_KEYS)]:
                 joint.remove(param)
+            values = attrs.asdict(drive, recurse=False)
             for name in DRIVE_PARAMS:
-                ET.SubElement(joint, 'param', {'name': name}).text = repr(float(getattr(drive, name)))
+                ET.SubElement(joint, 'param', {'name': name}).text = repr(float(values[name]))
+            for name in DRIVE_TRAIN_KEYS:
+                if (value := values[name]) is not None:
+                    ET.SubElement(joint, 'param', {'name': name}).text = repr(float(value))
             if drive.command == 'effort':
                 for command in joint.findall('command_interface'):
                     if command.get('name') == 'position':
                         command.clear()
                         command.set('name', 'effort')
+
+
+def _namespaced(namespace: str, topic: str) -> str:
+    """Resolve a relative topic under the robot's namespace, or keep it relative without one."""
+    return f"{namespace.rstrip('/')}/{topic}" if namespace else topic
+
+
+def _declare_legged_drive(root: ET.Element, spec: PolicyAssemblySpec, drives: Mapping[str, DriveSpec], namespace: str) -> None:
+    """Declare the legged drive's command and state topics and the policy's joints in policy joint order, with their gains, effort limit and initial position."""
+    missing = [name for name in spec.initial_positions if name not in drives]
+    if missing:
+        raise ValueError(f"policy {spec.name!r} joints without a drive: {', '.join(missing)}")
+    plugin = ET.SubElement(ET.SubElement(root, 'gazebo'), 'plugin', {'filename': LEGGED_DRIVE_LIBRARY, 'name': LEGGED_DRIVE_PLUGIN})
+    ET.SubElement(plugin, 'command_topic').text = _namespaced(namespace, LEGGED_COMMAND_TOPIC)
+    ET.SubElement(plugin, 'state_topic').text = _namespaced(namespace, LEGGED_STATE_TOPIC)
+    for name, initial in spec.initial_positions.items():
+        drive = drives[name]
+        ET.SubElement(plugin, 'joint', {'name': name, 'kp': repr(float(drive.kp)), 'kd': repr(float(drive.kd)), 'effort': repr(float(drive.effort)), 'initial': repr(float(initial))})
 
 
 def _control_plugin_text(control: ET.Element) -> str | None:
@@ -268,36 +317,39 @@ def _xacro_value(value: object) -> str:
     return str(value)
 
 
+def _process_xacro(path: str | Path, mappings: Mapping[str, str]) -> str:
+    """Render a xacro file to URDF text; ``xacro`` ships no type information, so this is the one boundary."""
+    import xacro
+
+    return xacro.process_file(str(path), mappings=dict(mappings)).toxml()  # pyright: ignore[reportAttributeAccessIssue]
+
+
 def render_xacro_file(path: Path, mappings: Mapping[str, object]) -> str:
     """The xacro file at ``path`` rendered in process with ``mappings`` as its arguments."""
-    import xacro
-
-    return xacro.process_file(str(path), mappings={k: str(v) for k, v in mappings.items()}).toxml()  # pyright: ignore[reportAttributeAccessIssue]
+    return _process_xacro(path, {k: str(v) for k, v in mappings.items()})
 
 
-def _render_xacro(view: RobotView, resolved: object, xacro_args: Mapping[str, object]) -> ET.Element:
-    import xacro
-
+def _render_xacro(view: RobotView, resolved: ResolvedAssembly | None, xacro_args: Mapping[str, object]) -> ET.Element:
     from arena_robots import urdf_facts
     from arena_robots.catalog import render_wrapper_xacro
 
     mappings = {k: _xacro_value(v) for k, v in xacro_args.items() if v is not None}
     if resolved is None:
-        return ET.fromstring(xacro.process_file(str(urdf_facts.source(view)), mappings=mappings).toxml())  # pyright: ignore[reportAttributeAccessIssue]
+        return ET.fromstring(_process_xacro(urdf_facts.source(view), mappings))
     with tempfile.NamedTemporaryFile("w", suffix=".urdf.xacro", delete=False) as wrapper:
-        wrapper.write(render_wrapper_xacro(view, resolved))  # pyright: ignore[reportArgumentType]
+        wrapper.write(render_wrapper_xacro(view, resolved))
     try:
-        return ET.fromstring(xacro.process_file(wrapper.name, mappings=mappings).toxml())  # pyright: ignore[reportAttributeAccessIssue]
+        return ET.fromstring(_process_xacro(wrapper.name, mappings))
     finally:
         Path(wrapper.name).unlink()
 
 
-def _control_joints(view: RobotView, resolved: object) -> list[dict[str, object]]:
+def _control_joints(view: RobotView, resolved: ResolvedAssembly | None) -> list[dict[str, object]]:
     from arena_robots.catalog import Catalog, render_control_joints
 
     if resolved is None or view.assembly is None:
         return []
-    return render_control_joints(resolved, Catalog(), prefix=view.assembly.prefix)  # pyright: ignore[reportArgumentType]
+    return render_control_joints(resolved, Catalog(), prefix=view.assembly.prefix)
 
 
 def _document(view: RobotView, parts: dict[str, list[RequestPart]], frames: dict[str, str] | None, xacro_args: Mapping[str, object]) -> tuple[ET.Element, list[dict[str, object]]]:
@@ -318,11 +370,12 @@ class _Request:
     view: RobotView = attrs.field(eq=False)
     parts: dict[str, list[RequestPart]] = attrs.field(eq=False)
     frames: dict[str, str] | None = attrs.field(eq=False)
+    policy: str | None = attrs.field(eq=False, default=None)
 
 
-def _request_key(view: RobotView, parts: dict[str, list[RequestPart]], frames: dict[str, str] | None) -> str:
+def _request_key(view: RobotView, parts: dict[str, list[RequestPart]], frames: dict[str, str] | None, policy: str | None = None) -> str:
     canonical = {part_type: sorted(json.dumps([part.variant, part.mount, part.params, part.overrides], sort_keys=True, default=str) for part in items) for part_type, items in parts.items()}
-    return json.dumps([str(view.path), canonical, sorted((frames or {}).items())], sort_keys=True, default=str)
+    return json.dumps([str(view.path), canonical, sorted((frames or {}).items()), policy], sort_keys=True, default=str)
 
 
 @functools.lru_cache(maxsize=256)
@@ -330,18 +383,25 @@ def _canonical(request: _Request) -> str:
     root, joints = _document(request.view, request.parts, request.frames, {})
     _lock_passive_joints(root)
     _inject_ros2_control_joints(root, joints)
+    spec = request.view.resolve_policy(request.policy)
+    if spec is not None:
+        _apply_initial_positions(root, spec.initial_positions)
     _ensure_effort_state(root)
     return ET.tostring(root, encoding="unicode")
 
 
-def canonical(view: RobotView, parts: dict[str, list[RequestPart]], frames: dict[str, str] | None = None) -> str:
-    """The instance's URDF before simulator options, memoized per view, parts and frames."""
-    return _canonical(_Request(_request_key(view, parts, frames), view, parts, frames))
+def canonical(view: RobotView, parts: dict[str, list[RequestPart]], frames: dict[str, str] | None = None, *, policy: str | None = None) -> str:
+    """The instance's URDF before simulator options, memoized per view, parts, frames and policy."""
+    spec = view.resolve_policy(policy)
+    policy_name = spec.name if spec is not None else None
+    return _canonical(_Request(_request_key(view, parts, frames, policy_name), view, parts, frames, policy_name))
 
 
-def mass_split(view: RobotView, parts: dict[str, list[RequestPart]], frames: dict[str, str] | None = None) -> dict[str, float]:
+def mass_split(view: RobotView, parts: dict[str, list[RequestPart]], frames: dict[str, str] | None = None, *, policy: str | None = None) -> dict[str, float]:
     """Inertial mass in kg of the chassis, the placed components and the placed payload, summing to the instance's URDF mass."""
-    return dict(_mass_split(_Request(_request_key(view, parts, frames), view, parts, frames)))
+    spec = view.resolve_policy(policy)
+    policy_name = spec.name if spec is not None else None
+    return dict(_mass_split(_Request(_request_key(view, parts, frames, policy_name), view, parts, frames, policy_name)))
 
 
 @functools.lru_cache(maxsize=256)
@@ -371,6 +431,7 @@ def serve(
     optim: Collection[str] = (),
     sensor_topic_patches: Sequence[tuple[str, str, str]] = (),
     drives: Mapping[str, DriveSpec] | None = None,
+    policy: str | None = None,
 ) -> ServedURDF:
     """The URDF a simulator loads, written under ``<tempdir>/arena_robots/<sha256>.urdf``."""
     root, joints = _document(view, parts, frames, xacro_args or {})
@@ -380,8 +441,13 @@ def serve(
     _lock_passive_joints(root)
     _strip_unregistered_ros2_control(root, _registered_hardware_plugins())
     _inject_ros2_control_joints(root, joints)
+    spec = view.resolve_policy(policy)
+    if spec is not None:
+        _apply_initial_positions(root, spec.initial_positions)
     _ensure_effort_state(root)
     _apply_drives(root, drives or {})
+    if spec is not None and drives is not None:
+        _declare_legged_drive(root, spec, drives, str((xacro_args or {}).get('namespace', '')))
     _patch_sensor_topics(root, sensor_topic_patches)
 
     data = ET.tostring(root, encoding="utf-8", method="xml", xml_declaration=True)

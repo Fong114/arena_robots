@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from arena_robots.Sensor import BRIDGE_TYPES, SensorSpec, bridge_rows, topic_elements
+from arena_robots.Sensor import BRIDGE_TYPES, SensorSpec, bridge_rows, simulated, topic_elements
 
 
 def _spec(name: str, type_: str, topic: str, sensor: str | None) -> SensorSpec:
@@ -174,3 +174,19 @@ class TestBridgeRows:
         rows = bridge_rows(RBTHERON_SPECS, "")
         for _gz_topic, _ros_topic, ros_type, gz_type in rows:
             assert (ros_type, gz_type) in BRIDGE_TYPES.values()
+
+
+# A 3D lidar whose planar scan the robot's bringup publishes from its cloud.
+_BRINGUP_SCAN = SensorSpec(name="lidar_scan", type="laserscan", topic="${namespace}/scan", frame="lidar", sensor="lidar", bringup=True)
+_CLOUD = SensorSpec(name="lidar_points", type="pointcloud", topic="${namespace}/lidar/points", frame="lidar", sensor="lidar")
+_IMU = SensorSpec(name="imu", type="imu", topic="${namespace}/imu/data", frame="imu_link", sensor="imu_sensor")
+
+
+class TestBringupOutputs:
+    def test_simulated_drops_the_outputs_the_bringup_publishes(self):
+        assert simulated([_BRINGUP_SCAN, _CLOUD, _IMU]) == [_CLOUD, _IMU]
+
+    def test_a_bringup_output_neither_patches_nor_bridges_its_backing_sensor(self):
+        with_scan = [_BRINGUP_SCAN, _IMU]
+        assert topic_elements(with_scan, "") == topic_elements([_IMU], "")
+        assert bridge_rows(with_scan, "") == bridge_rows([_IMU], "")

@@ -19,6 +19,7 @@ sensor:
       type: laserscan     # BRIDGE_TYPES in Sensor.py drive derived bridge rows
       topic: "${topic:-scan}"
       frame: "${prefix}${mount}_link"
+      bringup: true       # optional, default false: the robot's bringup publishes this output
 ros2_control:             # joint-bearing parts only (arms): control-joint patch
   joints: [...]           # rendered by catalog.render_control_joints, injected post-render
 control: {...}            # controller block deep-merged into the chassis control.yaml
@@ -42,6 +43,11 @@ variants: [...]           # family component: variant names this one dir serves,
   sensors (e.g. an RGBD camera bundling an IMU).
 - **Sim-only sensors** (rendered under gz but unbridged, e.g. GPS/navsat): the macro renders
   them, `sensor.gz` omits them; no SensorSpec, no bridge row.
+- **Bringup-published outputs**: a `sensor.gz` entry with `bringup: true` is an output the
+  robot's `launch/bringup.launch.py` computes from another output of the same sensor (a
+  planar scan projected from a 3D lidar's cloud). It stays in the effective sensors as a
+  SensorSpec with `bringup` set, and no simulator simulates or bridges it.
+  `sensor` names the URDF `<sensor>` whose geometry it shares.
 - **Parent link**: every attach template names its parent `${prefix}${parent}`, so the
   component hangs off the chassis link whatever the robot's frame prefix.
 - **Arm components** contribute four artifacts (`xacro`, `ros2_control.joints`, `control`,

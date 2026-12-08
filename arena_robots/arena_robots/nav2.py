@@ -259,7 +259,13 @@ class SensorsDerivedYAML(YAMLFileSubstitution):
         frame_prefix = launch.utilities.perform_substitutions(context, self._frame_prefix)
         local = mobile.raw.get('nav2', {}).get('local_observation', {}) or {}
         local_heights = {key: float(local[key]) for key in ('min_obstacle_height', 'max_obstacle_height') if key in local}
-        local_sources = compile_sensors_to_stvl(volumetric, geometry, default_range=max_range, frame_prefix=frame_prefix, **local_heights)
+        l_include = local.get('include')
+        included = None if l_include is None else set(l_include)
+        unknown = set() if included is None else included - {s.name for s in volumetric}
+        if unknown:
+            raise ValueError(f"{mobile_str}: nav2.local_observation.include names no volumetric sensor: {sorted(unknown)}, volumetric sensors: {sorted(s.name for s in volumetric)}")
+        local_volumetric = volumetric if included is None else [s for s in volumetric if s.name in included]
+        local_sources = compile_sensors_to_stvl(local_volumetric, geometry, default_range=max_range, frame_prefix=frame_prefix, **local_heights)
 
         overrides = mobile.raw.get('nav2', {}).get('global_observation', {}) or {}
         g_raytrace = float(overrides.get('raytrace_max_range', min(max_range, self._GLOBAL_DEFAULT_RAYTRACE)))

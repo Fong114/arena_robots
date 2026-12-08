@@ -74,6 +74,8 @@ def _write(suffix: str, parameters: dict[str, typing.Any]) -> Path:
 def served_champ_files(caps: RobotCaps) -> dict[str, Path]:
     """The `joints_map`, `links_map` and `gait_config` parameter files of an instance, written under `<tempdir>/arena_robots/` by content."""
     assert caps.view is not None
+    if not (caps.view.path / 'champ' / 'gait.yaml').is_file():
+        return {}
     joints, links = leg_maps(caps.rendered_urdf(), caps.body.base_frame)
     gait = yaml.safe_load((caps.view.path / 'champ' / 'gait.yaml').read_text())['/**']['ros__parameters']['gait']
     limits = caps.mobile.limits

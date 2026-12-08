@@ -15,10 +15,12 @@ decides what a placement's sensor declarations *say*, not how they get instantia
       gz:
         - {name: <SensorSpec.name>, type: <SensorSpec.type>, topic: <relative topic>,
            frame: <SensorSpec.frame>, sensor: <backing gz <sensor> name>,
-           define: {collision: <collision name>, update_rate: <hz>}}
+           define: {collision: <collision name>, update_rate: <hz>}, bringup: true}
         # OPTIONAL define: emit the backing <sensor> element from the wrapper xacro
         # (currently only type: contact). Omit it when the component's own xacro
         # already emits the <sensor>.
+        # OPTIONAL bringup: true for an output the robot's bringup publishes from the
+        # sensor's other outputs (SensorSpec.bringup); simulators skip it.
         # one entry per gz output the component contributes (a component is a
         # LIST of outputs, e.g. gpu_lidar -> laserscan + pointcloud)
     ros2_control:      # OPTIONAL (arm components only); absent -> []
@@ -265,6 +267,8 @@ def render_effective_sensors(resolved: ResolvedAssembly, catalog: Catalog, *, pr
             **placement.overrides,
         }
         for entry in _render_sensor_templates(component, context):
+            if not isinstance(entry.get('bringup', False), bool):
+                raise ValueError(f"{placement.type}/{placement.variant}: sensor {entry['name']!r} has bringup {entry['bringup']!r}, not true or false")
             out.append(
                 SensorSpec(
                     name=str(entry['name']),
@@ -272,6 +276,7 @@ def render_effective_sensors(resolved: ResolvedAssembly, catalog: Catalog, *, pr
                     topic='${namespace}/' + str(entry['topic']),
                     frame=str(entry['frame']),
                     sensor=str(entry['sensor']) if 'sensor' in entry else None,
+                    bringup=bool(entry.get('bringup', False)),
                 )
             )
     return out
