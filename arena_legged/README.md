@@ -12,7 +12,8 @@ The policy itself is a contract YAML plus a weight file named in `weights.yaml`.
 Loads the contract at `contract_path`, checks that its `control_dt_s` is a whole
 multiple of `sim_tick_s` and, with `urdf_path` set, that every contract joint is a
 `<joint>` of that URDF, resolves the weights and builds the contract's backend. Any of
-these failing stops the node before it subscribes. `use_sim_time` is always true.
+these failing stops the node before it subscribes. `use_sim_time` comes from the launch,
+whose bringup passes true.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
@@ -25,6 +26,8 @@ these failing stops the node before it subscribes. `use_sim_time` is always true
 | `joint_commands_topic` | `policy_controller/commands` | Position command output |
 | `reset_start_topic` | `""` | Episode reset start, empty is `<env>/reset_start` |
 | `reset_end_topic` | `""` | Episode reset end, empty is `<env>/reset_end` |
+| `cmd_vel_timeout_s` | `0.5` | Sim seconds after the last `cmd_vel` at which the command drops to zero |
+| `cmd_vel_limits` | `[]` | Range the command is clipped to: linear, lateral and angular min and max (6 values), unclipped when empty |
 
 Topics are relative to the robot namespace. `<env>` is the namespace above the
 robot's, without a trailing `/arena_env_node`.

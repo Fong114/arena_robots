@@ -18,7 +18,6 @@ import attrs
 if typing.TYPE_CHECKING:
     from arena_robots.assembly import RequestPart, ResolvedAssembly
     from arena_robots.caps import DriveSpec
-    from arena_robots.policies import PolicyAssemblySpec
     from arena_robots.Robot import RobotView
 
 _PACKAGE_URI = "package://"
@@ -90,11 +89,6 @@ _GAZEBO_ROS2_CONTROL_PLUGIN = 'gz_ros2_control/GazeboSimSystem'
 DRIVE_PARAMS = ('kp', 'kd', 'effort')
 DRIVE_TRAIN_KEYS = ('armature', 'frictionloss')
 """Drive train terms a `drives` entry may author, written as params only where authored: the rotor inertia reflected at the joint (kg m2, kg for prismatic) and the friction loss (N m, N)."""
-LEGGED_DRIVE_LIBRARY = 'ArenaLeggedDrive'
-LEGGED_DRIVE_PLUGIN = 'arena_legged_gz::LeggedDrive'
-LEGGED_COMMAND_TOPIC = 'legged/command'
-LEGGED_STATE_TOPIC = 'legged/joint_states'
-"""Gazebo system library, plugin name and relative command topic of the PD drive that owns a policy's joints; the policy runner publishes name-keyed position targets on that topic."""
 
 
 def _apply_initial_positions(root: ET.Element, initial_positions: Mapping[str, float]) -> None:
@@ -136,24 +130,6 @@ def _apply_drives(root: ET.Element, drives: Mapping[str, DriveSpec]) -> None:
                     if command.get('name') == 'position':
                         command.clear()
                         command.set('name', 'effort')
-
-
-def _namespaced(namespace: str, topic: str) -> str:
-    """Resolve a relative topic under the robot's namespace, or keep it relative without one."""
-    return f"{namespace.rstrip('/')}/{topic}" if namespace else topic
-
-
-def _declare_legged_drive(root: ET.Element, spec: PolicyAssemblySpec, drives: Mapping[str, DriveSpec], namespace: str) -> None:
-    """Declare the legged drive's command and state topics and the policy's joints in policy joint order, with their gains, effort limit and initial position."""
-    missing = [name for name in spec.initial_positions if name not in drives]
-    if missing:
-        raise ValueError(f"policy {spec.name!r} joints without a drive: {', '.join(missing)}")
-    plugin = ET.SubElement(ET.SubElement(root, 'gazebo'), 'plugin', {'filename': LEGGED_DRIVE_LIBRARY, 'name': LEGGED_DRIVE_PLUGIN})
-    ET.SubElement(plugin, 'command_topic').text = _namespaced(namespace, LEGGED_COMMAND_TOPIC)
-    ET.SubElement(plugin, 'state_topic').text = _namespaced(namespace, LEGGED_STATE_TOPIC)
-    for name, initial in spec.initial_positions.items():
-        drive = drives[name]
-        ET.SubElement(plugin, 'joint', {'name': name, 'kp': repr(float(drive.kp)), 'kd': repr(float(drive.kd)), 'effort': repr(float(drive.effort)), 'initial': repr(float(initial))})
 
 
 def _control_plugin_text(control: ET.Element) -> str | None:
@@ -446,8 +422,6 @@ def serve(
         _apply_initial_positions(root, spec.initial_positions)
     _ensure_effort_state(root)
     _apply_drives(root, drives or {})
-    if spec is not None and drives is not None:
-        _declare_legged_drive(root, spec, drives, str((xacro_args or {}).get('namespace', '')))
     _patch_sensor_topics(root, sensor_topic_patches)
 
     data = ET.tostring(root, encoding="utf-8", method="xml", xml_declaration=True)

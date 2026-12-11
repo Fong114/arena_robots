@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from arena_rclpy_mixins.params import Param, ParamGroup
+from rclpy import Parameter
 
 
 class PolicyRunnerParams(ParamGroup):
@@ -14,9 +15,16 @@ class PolicyRunnerParams(ParamGroup):
     IMU_TOPIC = Param[str]("imu_topic", "imu/data", "Relative IMU topic providing base angular velocity and orientation.")
     RESET_START_TOPIC = Param[str]("reset_start_topic", "", "Optional reset_start topic override.")
     RESET_END_TOPIC = Param[str]("reset_end_topic", "", "Optional reset_end topic override.")
-    JOINT_STATES_TOPIC = Param[str]("joint_states_topic", "joint_states", "Relative joint state topic, published at the policy exchange period.")
-    JOINT_COMMANDS_TOPIC = Param[str]("joint_commands_topic", "joint_commands_position", "Relative position command topic.")
-    SIM_TICK_S = Param[float]("sim_tick_s", 0.0, "Simulator exchange step in seconds, required; contract control_dt_s must be a whole multiple of it.")
+    JOINT_STATES_TOPIC = Param[str]("joint_states_topic", "joint_states", "Relative joint state topic.")
+    JOINT_COMMANDS_TOPIC = Param[str]("joint_commands_topic", "policy_controller/commands", "Relative command topic of the ros2_control controller of the contract's joints.")
+    SIM_TICK_S = Param[float]("sim_tick_s", 0.0, "Simulator exchange step in seconds, required. The contract control_dt_s must be a whole multiple of it.")
+    CMD_VEL_TIMEOUT_S = Param[float]("cmd_vel_timeout_s", 0.5, "Sim seconds after the last velocity command at which the policy is commanded to stand.")
+    CMD_VEL_LIMITS = Param[list[float]](
+        "cmd_vel_limits",
+        [],
+        "Command range the velocity command is clipped to: linear min and max, lateral min and max, angular min and max. Unclipped when empty.",
+        type_=Parameter.Type.DOUBLE_ARRAY,
+    )
 
 
 class ScanProjectorParams(ParamGroup):

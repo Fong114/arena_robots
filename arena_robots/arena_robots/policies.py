@@ -11,6 +11,8 @@ import attrs
 import yaml
 
 POLICIES_SUBDIR = Path("config") / "policies"
+POLICY_CONTROLLER = "policy_controller"
+"""ros2_control controller that takes the policy's joint position targets, in the order of its `joint_names`."""
 
 
 @attrs.frozen(slots=True)

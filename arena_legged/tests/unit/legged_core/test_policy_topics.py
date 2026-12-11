@@ -11,7 +11,7 @@ CONTROL_DT_S = 0.02
 
 def test_policy_runner_defaults_are_not_simulator_specific() -> None:
     assert PolicyRunnerParams.JOINT_STATES_TOPIC.default == "joint_states"
-    assert PolicyRunnerParams.JOINT_COMMANDS_TOPIC.default == "joint_commands_position"
+    assert PolicyRunnerParams.JOINT_COMMANDS_TOPIC.default == "policy_controller/commands"
 
 
 def test_mismatched_tick_names_both_rates_in_hertz() -> None:

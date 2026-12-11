@@ -24,6 +24,8 @@ STAMP_TOLERANCE_S = 1e-6
 """Clock resolution between /clock and sensor stamps of the same instant."""
 SENSOR_WAIT_REPORT_S = 10.0
 """Wall seconds between warnings while no joint state and IMU sample of one instant has reached the runner."""
+UNPAIRED_WAIT_S = 0.1
+"""Wall seconds an IMU sample waits for a joint state of its stamp before an older joint state serves."""
 SENSOR_BUFFER_LEN = 64
 """Samples kept per sensor stream until the other stream's sample of the same stamp arrives."""
 
@@ -96,12 +98,28 @@ class PolicyStepEngine:
     _joint_states: dict[tuple[int, int], JointState] = field(default_factory=dict)
     _imus: dict[tuple[int, int], Imu] = field(default_factory=dict)
     _cmd_vel: Twist = field(default_factory=Twist)
+    cmd_vel_timeout_s: float = 0.5
+    cmd_vel_limits: tuple[tuple[float, float], tuple[float, float], tuple[float, float]] | None = None
+    _cmd_vel_t: float | None = None
     _last_stepped_key: tuple[int, int] | None = None
     _last_stepped_t: float | None = None
 
     def on_cmd_vel(self, msg: Twist) -> None:
         """Record latest planar velocity command."""
         self._cmd_vel = msg
+        self._cmd_vel_t = None
+
+    def _command(self, t_sec: float) -> tuple[float, float, float]:
+        """The velocity command at sim time `t_sec`: zero once it is older than the timeout, clipped to the command range."""
+        if self._cmd_vel_t is None:
+            self._cmd_vel_t = t_sec
+        if t_sec - self._cmd_vel_t > self.cmd_vel_timeout_s:
+            return (0.0, 0.0, 0.0)
+        cmd = (float(self._cmd_vel.linear.x), float(self._cmd_vel.linear.y), float(self._cmd_vel.angular.z))
+        if self.cmd_vel_limits is None:
+            return cmd
+        vx, vy, wz = (min(max(value, low), high) for value, (low, high) in zip(cmd, self.cmd_vel_limits, strict=True))
+        return (vx, vy, wz)
 
     def on_reset_start(self, sim_time_sec: float) -> None:
         """Suspend publishing, reset the backend, and ignore every sample stamped before the reset began."""
@@ -164,6 +182,24 @@ class PolicyStepEngine:
         self.armed = True
         return self._step_newest()
 
+    def newest_imu(self) -> tuple[int, int] | None:
+        """Stamp of the newest IMU sample no step has used."""
+        return max(self._imus, default=None)
+
+    def step_unpaired(self) -> JointState | None:
+        """Step on the newest IMU sample with a joint state at most one control period older."""
+        key = self.newest_imu()
+        if key is None or self.resetting or self.failed or not self.armed:
+            return None
+        floor = stamp_sec(key) - self.contract.control_dt_s
+        if self.min_valid_stamp_sec is not None:
+            floor = max(floor, self.min_valid_stamp_sec)
+        recent = [stamp for stamp in self._joint_states if stamp <= key and stamp_sec(stamp) >= floor - STAMP_TOLERANCE_S]
+        if not recent:
+            return None
+        self._joint_states[key] = self._joint_states[max(recent)]
+        return self._try_step(key)
+
     def has_sensor_pair(self) -> bool:
         """Report whether a joint state and an IMU sample of the same stamp are buffered."""
         return not self._joint_states.keys().isdisjoint(self._imus.keys())
@@ -201,6 +237,7 @@ class PolicyStepEngine:
         if self._last_stepped_t is not None and t_sec < self._last_stepped_t - 1e-9:
             _logger.warning("Backward sim_time jump %.6f s -> %.6f s; resetting backend and re-anchoring", self._last_stepped_t, t_sec)
             self.backend.reset()
+            self._cmd_vel = Twist()
             self._last_stepped_key = None
             self._last_stepped_t = None
             self._joint_states.clear()
@@ -234,7 +271,7 @@ class PolicyStepEngine:
             base_quat_xyzw=(float(imu.orientation.x), float(imu.orientation.y), float(imu.orientation.z), float(imu.orientation.w)),
             joint_pos={name: float(pos) for name, pos in zip(js.name, js.position, strict=False)},
             joint_vel={name: float(vel) for name, vel in zip(js.name, js.velocity, strict=False)},
-            cmd_vel=(float(self._cmd_vel.linear.x), float(self._cmd_vel.linear.y), float(self._cmd_vel.angular.z)),
+            cmd_vel=self._command(t_sec),
         )
 
         try:
@@ -253,7 +290,7 @@ class PolicyStepEngine:
             raise self._fail("Non-finite joint target emitted by PolicyBackend")
 
         out = JointState()
-        out.header.stamp = js.header.stamp
+        out.header.stamp = imu.header.stamp
         out.name = list(self.contract.joint_names)
         out.position = positions
 
@@ -275,13 +312,12 @@ def main(args: list[str] | None = None) -> None:
     from arena_runtime_msgs.srv import LockstepRegister
     from rclpy.clock import Clock
     from rclpy.node import Node
-    from rclpy.parameter import Parameter
-    from std_msgs.msg import Empty, UInt64
+    from std_msgs.msg import Empty, Float64MultiArray, UInt64
 
     from arena_legged.params import PolicyRunnerParams
 
     rclpy.init(args=args)
-    node = Node("policy_runner", parameter_overrides=[Parameter("use_sim_time", Parameter.Type.BOOL, True)])
+    node = Node("policy_runner")
     contract_path_str = declare(node, PolicyRunnerParams.CONTRACT_PATH).value
     urdf_path_str = declare(node, PolicyRunnerParams.URDF_PATH).value
     weights_path_str = declare(node, PolicyRunnerParams.WEIGHTS_PATH).value
@@ -291,6 +327,10 @@ def main(args: list[str] | None = None) -> None:
     joint_states_topic = declare(node, PolicyRunnerParams.JOINT_STATES_TOPIC).value
     joint_commands_topic = declare(node, PolicyRunnerParams.JOINT_COMMANDS_TOPIC).value
     sim_tick_s = declare(node, PolicyRunnerParams.SIM_TICK_S).value
+    cmd_vel_timeout_s = declare(node, PolicyRunnerParams.CMD_VEL_TIMEOUT_S).value
+    cmd_vel_limits = list(declare(node, PolicyRunnerParams.CMD_VEL_LIMITS).value)
+    if len(cmd_vel_limits) not in (0, 6):
+        raise ValueError(f"cmd_vel_limits takes 6 values (linear, lateral, angular min and max), got {cmd_vel_limits}")
 
     if not contract_path_str:
         node.destroy_node()
@@ -309,7 +349,7 @@ def main(args: list[str] | None = None) -> None:
         rclpy.shutdown()
         raise
 
-    pub_cmd = node.create_publisher(JointState, joint_commands_topic, 10)
+    pub_cmd = node.create_publisher(Float64MultiArray, joint_commands_topic, 10)
     pub_action = node.create_publisher(JointState, "legged/action", 10)
     pub_deadlines = node.create_publisher(UInt64, "legged/missed_deadlines", 10)
 
@@ -341,7 +381,7 @@ def main(args: list[str] | None = None) -> None:
         node.get_logger().error(f"Deregistered hard lockstep channel {spec['topic']} after policy fault")
 
     def _publish_cmd(out: JointState) -> None:
-        pub_cmd.publish(out)
+        pub_cmd.publish(Float64MultiArray(data=out.position))
         pub_action.publish(out)
 
     engine: PolicyStepEngine
@@ -350,7 +390,15 @@ def main(args: list[str] | None = None) -> None:
         reg_state["faulted"] = True
         node.get_logger().fatal(reason)
 
-    engine = PolicyStepEngine(contract=contract, backend=backend, on_publish=_publish_cmd, on_fault=_on_fault, armed=False)
+    engine = PolicyStepEngine(
+        contract=contract,
+        backend=backend,
+        on_publish=_publish_cmd,
+        on_fault=_on_fault,
+        armed=False,
+        cmd_vel_timeout_s=cmd_vel_timeout_s,
+        cmd_vel_limits=None if not cmd_vel_limits else ((cmd_vel_limits[0], cmd_vel_limits[1]), (cmd_vel_limits[2], cmd_vel_limits[3]), (cmd_vel_limits[4], cmd_vel_limits[5])),
+    )
 
     last_reported_deadlines = -1
 
@@ -378,6 +426,7 @@ def main(args: list[str] | None = None) -> None:
 
     def _on_reset_start_msg(_msg: Empty) -> None:
         engine.on_reset_start(node.get_clock().now().nanoseconds * 1e-9)
+        pub_cmd.publish(Float64MultiArray(data=list(contract.default_angles)))
 
     def _on_reset_end_msg(_msg: Empty) -> None:
         _step_and_report(engine.on_reset_end)
@@ -436,7 +485,17 @@ def main(args: list[str] | None = None) -> None:
         )
         reg_client.call_async(req).add_done_callback(_on_reg_done)
 
+    waiting_imu: tuple[int, int] | None = None
+
+    def _step_unpaired() -> None:
+        nonlocal waiting_imu
+        newest = engine.newest_imu()
+        if newest is not None and newest == waiting_imu:
+            _step_and_report(engine.step_unpaired)
+        waiting_imu = newest
+
     wall_clock = Clock()
+    node.create_timer(UNPAIRED_WAIT_S, _step_unpaired, clock=wall_clock)
     node.create_timer(0.2, _try_register, clock=wall_clock)
     node.create_timer(1.0, lambda: _publish_deadlines(force=True), clock=wall_clock)
     _publish_deadlines(force=True)

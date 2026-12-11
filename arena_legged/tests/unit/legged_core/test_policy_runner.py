@@ -128,13 +128,11 @@ def test_deadlines_track_wall_overrun_and_sim_tick_gaps_and_backward_clock_recov
     assert engine.on_imu(imu0) is not None
     assert engine.missed_deadlines == 0
 
-    # Inject a 3 * control_dt_s jump (2 skipped ticks).
     js_gap, imu_gap, _ = _tick_pair(contract, 1.06)
     engine.on_joint_state(js_gap)
     assert engine.on_imu(imu_gap) is not None
     assert engine.missed_deadlines == 2
 
-    # Slow full step exceeds control_dt_s and increments missed_deadlines again.
     backend.delay_on_step = 0.03
     js_slow, imu_slow, _ = _tick_pair(contract, 1.08)
     engine.on_joint_state(js_slow)
@@ -142,7 +140,6 @@ def test_deadlines_track_wall_overrun_and_sim_tick_gaps_and_backward_clock_recov
     assert engine.missed_deadlines == 3
     backend.delay_on_step = 0.0
 
-    # Backward /clock jump (53.934 s -> 16.660 s): resets backend and keeps stepping cleanly.
     resets_before = backend.reset_calls
     js_hi, imu_hi, _ = _tick_pair(contract, 53.934)
     engine.on_joint_state(js_hi)
@@ -156,7 +153,6 @@ def test_deadlines_track_wall_overrun_and_sim_tick_gaps_and_backward_clock_recov
         engine.on_joint_state(js_k)
         assert engine.on_imu(imu_k) is not None
 
-    # Reset flush suppresses output during resetting and drops stale pre-reset stamps.
     engine.on_reset_start(sim_time_sec=20.0)
     js_r, imu_r, _ = _tick_pair(contract, 16.800)
     assert engine.on_joint_state(js_r) is None
@@ -315,3 +311,115 @@ def test_buffered_tick_steps_when_the_lockstep_gate_opens() -> None:
     assert engine.on_imu(imu) is None
     assert engine.on_armed() is not None
     assert len(published) == 1
+
+
+@pytest.mark.parametrize(("joint_state_lag_s", "steps"), [(0.02, 1), (0.04, 0)])
+def test_an_imu_sample_without_its_joint_state_steps_on_one_a_control_period_older(joint_state_lag_s: float, steps: int) -> None:
+    contract = _contract(12)
+    backend = _DeterministicEchoBackend(contract)
+    engine = PolicyStepEngine(contract=contract, backend=backend)
+    js, _, _ = _tick_pair(contract, 10.0 - joint_state_lag_s)
+    _, imu, _ = _tick_pair(contract, 10.0)
+    engine.on_joint_state(js)
+    assert engine.on_imu(imu) is None
+    out = engine.step_unpaired()
+    assert backend.step_calls == steps
+    if steps:
+        assert out is not None
+        assert out.header.stamp == imu.header.stamp
+
+
+def test_an_unpaired_imu_sample_never_steps_on_a_joint_state_from_before_the_reset() -> None:
+    contract = _contract(12)
+    backend = _DeterministicEchoBackend(contract)
+    engine = PolicyStepEngine(contract=contract, backend=backend)
+    js, _, _ = _tick_pair(contract, 9.98)
+    _, imu, _ = _tick_pair(contract, 10.0)
+    engine.on_reset_start(9.99)
+    engine.on_reset_end()
+    engine.on_joint_state(js)
+    engine.on_imu(imu)
+    assert engine.step_unpaired() is None
+    assert backend.step_calls == 0
+
+
+def test_a_clock_jump_back_below_the_reset_floor_resets_the_backend_and_keeps_stepping() -> None:
+    contract = _contract(n_joints=12, control_dt_s=0.02)
+    backend = _DeterministicEchoBackend(contract)
+    engine = PolicyStepEngine(contract=contract, backend=backend)
+    engine.on_reset_start(sim_time_sec=10.0)
+    engine.on_reset_end()
+    js, imu, _ = _tick_pair(contract, 10.02)
+    engine.on_joint_state(js)
+    assert engine.on_imu(imu) is not None
+    resets = backend.reset_calls
+    js_back, imu_back, _ = _tick_pair(contract, 2.0)
+    engine.on_joint_state(js_back)
+    assert engine.on_imu(imu_back) is not None
+    assert backend.reset_calls == resets + 1
+    js_next, imu_next, _ = _tick_pair(contract, 2.02)
+    engine.on_joint_state(js_next)
+    assert engine.on_imu(imu_next) is not None
+
+
+def test_a_reset_drops_the_last_velocity_command() -> None:
+    contract = _contract(n_joints=12, control_dt_s=0.02)
+    backend = _DeterministicEchoBackend(contract)
+    engine = PolicyStepEngine(contract=contract, backend=backend)
+    js, imu, cmd = _tick_pair(contract, 1.00, vx=0.5)
+    engine.on_cmd_vel(cmd)
+    engine.on_joint_state(js)
+    assert engine.on_imu(imu) is not None
+    assert backend.seen_states[-1].cmd_vel[0] == pytest.approx(0.5)
+    engine.on_reset_start(sim_time_sec=2.0)
+    engine.on_reset_end()
+    js_fresh, imu_fresh, _ = _tick_pair(contract, 2.02)
+    engine.on_joint_state(js_fresh)
+    assert engine.on_imu(imu_fresh) is not None
+    assert tuple(backend.seen_states[-1].cmd_vel) == (0.0, 0.0, 0.0)
+
+
+def _step_at(engine: PolicyStepEngine, contract: PolicyContract, stamp_s: float) -> None:
+    js, imu, _ = _tick_pair(contract, stamp_s)
+    engine.on_joint_state(js)
+    assert engine.on_imu(imu) is not None
+
+
+def test_a_velocity_command_older_than_the_timeout_drops_to_zero() -> None:
+    contract = _contract(n_joints=12, control_dt_s=0.02)
+    backend = _DeterministicEchoBackend(contract)
+    engine = PolicyStepEngine(contract=contract, backend=backend, cmd_vel_timeout_s=0.5)
+    _, _, cmd = _tick_pair(contract, 1.00, vx=0.5)
+    engine.on_cmd_vel(cmd)
+    for i in range(26):
+        _step_at(engine, contract, 1.00 + 0.02 * i)
+    assert backend.seen_states[-1].cmd_vel[0] == pytest.approx(0.5)
+    _step_at(engine, contract, 1.52)
+    assert tuple(backend.seen_states[-1].cmd_vel) == (0.0, 0.0, 0.0)
+    engine.on_cmd_vel(cmd)
+    _step_at(engine, contract, 1.54)
+    assert backend.seen_states[-1].cmd_vel[0] == pytest.approx(0.5)
+
+
+def test_a_clock_jump_back_drops_the_last_velocity_command() -> None:
+    contract = _contract(n_joints=12, control_dt_s=0.02)
+    backend = _DeterministicEchoBackend(contract)
+    engine = PolicyStepEngine(contract=contract, backend=backend, cmd_vel_timeout_s=0.5)
+    _, _, cmd = _tick_pair(contract, 50.00, vx=0.5)
+    engine.on_cmd_vel(cmd)
+    _step_at(engine, contract, 50.00)
+    assert backend.seen_states[-1].cmd_vel[0] == pytest.approx(0.5)
+    _step_at(engine, contract, 2.00)
+    _step_at(engine, contract, 2.60)
+    assert tuple(backend.seen_states[-1].cmd_vel) == (0.0, 0.0, 0.0)
+
+
+def test_a_velocity_command_is_clipped_to_the_command_range() -> None:
+    contract = _contract(n_joints=12, control_dt_s=0.02)
+    backend = _DeterministicEchoBackend(contract)
+    engine = PolicyStepEngine(contract=contract, backend=backend, cmd_vel_limits=((-0.5, 0.5), (-0.3, 0.3), (-0.2, 0.2)))
+    cmd = Twist()
+    cmd.linear.x, cmd.linear.y, cmd.angular.z = 2.0, -1.0, 0.1
+    engine.on_cmd_vel(cmd)
+    _step_at(engine, contract, 1.00)
+    assert tuple(backend.seen_states[-1].cmd_vel) == pytest.approx((0.5, -0.3, 0.1))
