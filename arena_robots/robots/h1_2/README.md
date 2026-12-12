@@ -1,7 +1,7 @@
 # Unitree H1-2
 
 The Unitree H1-2 humanoid in its handless 27-DoF form, walking under Unitree's pretrained
-12-DoF legs-only velocity policy in Isaac Sim, Gazebo and MuJoCo.
+12-DoF legs-only velocity policy on MuJoCo physics, shown in any simulator.
 
 ## Sources
 
@@ -27,7 +27,9 @@ values are in that chain order, which `h1_2_config.py`'s by-name `default_joint_
 ros2_control holds `torso_joint` and the fourteen arm joints (shoulder pitch/roll/yaw, elbow,
 wrist roll/pitch/yaw per arm) at 0 through `upper_body_controller`. The locomotion
 sidecar started by `launch/bringup.launch.py` sends the policy's joint targets to
-`policy_controller` every 20 ms control tick.
+`policy_controller` every 20 ms control tick. In flatsim and dummy, which simulate the base and not the legs, the sidecar runs only the
+scan projector and the base follows `cmd_vel`. The policy walks on MuJoCo physics,
+in Isaac Sim and Gazebo with `sim.physics:=mujoco`.
 
 ## Odometry
 
@@ -43,8 +45,3 @@ depth camera and an IMU from the component catalog (`assembly.yaml`).
 
 - `policy=rl_gym` (default): 12-DOF `legs_only` TorchScript (`motion.pt`), keeping
   `upper_body_controller` active on the torso and arms.
-
-**No shipped checkpoint actuates the arms.** The only H1-2 policy Unitree publishes is the
-legs-only `rl_gym` TorchScript above. `unitree_rl_lab` at its pinned `4960b847` carries
-whole-body deploy configs for `h1` and `h1_2` but publishes no exported ONNX for either. The
-only ONNX in that repo is the G1's. No arm policy is substituted.

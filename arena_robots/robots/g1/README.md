@@ -1,7 +1,7 @@
 # Unitree G1
 
 The Unitree G1 humanoid, 29 DoF, revision 1.0, walking under Unitree's pretrained 12-DoF
-legs-only or 29-DoF whole-body velocity policy in Isaac Sim, Gazebo and MuJoCo.
+legs-only or 29-DoF whole-body velocity policy on MuJoCo physics, shown in any simulator.
 
 ## Sources
 
@@ -21,7 +21,9 @@ ros2_control block, whose position state `initial_value`s are the policy's stand
 
 ros2_control holds the waist and arms at 0 through `upper_body_controller`. The
 locomotion sidecar started by `launch/bringup.launch.py` sends the policy's joint targets to
-`policy_controller` every 20 ms control tick.
+`policy_controller` every 20 ms control tick. In flatsim and dummy, which simulate the base and not the legs, the sidecar runs only the
+scan projector and the base follows `cmd_vel`. The policy walks on MuJoCo physics,
+in Isaac Sim and Gazebo with `sim.physics:=mujoco`.
 
 ## Odometry
 

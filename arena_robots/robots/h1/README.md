@@ -1,7 +1,7 @@
 # Unitree H1
 
 The Unitree H1 classic humanoid, 19 DoF, walking under Unitree's pretrained 10-DoF legs-only
-velocity policy in Isaac Sim, Gazebo and MuJoCo.
+velocity policy on MuJoCo physics, shown in any simulator.
 
 ## Sources
 
@@ -20,14 +20,15 @@ ros2_control block, whose position state `initial_value`s are the policy's stand
 MuJoCo model's default joint class.
 
 The classic URDF has one ankle joint per leg (pitch only) and a five-joint leg chain in
-hip-yaw, hip-roll, hip-pitch, knee, ankle order, unlike the G1's hip-pitch-first six-joint
-chain.
+hip-yaw, hip-roll, hip-pitch, knee, ankle order.
 
 ## Control
 
 ros2_control holds `torso_joint` and the eight arm joints at 0 through `upper_body_controller`.
 The locomotion sidecar started by `launch/bringup.launch.py` sends the policy's joint targets to
-`policy_controller` every 20 ms control tick.
+`policy_controller` every 20 ms control tick. In flatsim and dummy, which simulate the base and not the legs, the sidecar runs only the
+scan projector and the base follows `cmd_vel`. The policy walks on MuJoCo physics,
+in Isaac Sim and Gazebo with `sim.physics:=mujoco`.
 
 ## Odometry
 
@@ -46,8 +47,3 @@ commanded yaw.
 
 - `policy=rl_gym` (default): 10-DOF `legs_only` TorchScript (`motion.pt`), keeping
   `upper_body_controller` active on the torso and arms.
-
-No second family is offered. `unitree_rl_lab` at its pinned `4960b847` publishes
-`deploy/robots/h1/config/config.yaml` and C++ deploy sources but no exported velocity
-checkpoint (`deploy/robots/h1/` carries no `policy/.../exported/policy.onnx`, while
-`g1_29dof` does), so there is no H1 whole-body ONNX policy to run. No weight is substituted.
