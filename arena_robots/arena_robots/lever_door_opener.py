@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from collections import deque
+from collections.abc import Sequence
 from enum import Enum, auto
 from pathlib import Path
 
@@ -46,8 +47,8 @@ class LeverDoorOpener(Node):
     TF_OUTAGE_S: float = 5.0
     BASE_RUN_IN_M: float = 0.6
 
-    def __init__(self) -> None:
-        super().__init__("lever_door_opener", parameter_overrides=[Parameter("use_sim_time", value=True)])
+    def __init__(self, parameter_overrides: Sequence[Parameter] = ()) -> None:
+        super().__init__("lever_door_opener", parameter_overrides=[Parameter("use_sim_time", value=True), *parameter_overrides])
 
         robot_ns = declare(self, Param[str]("robot_namespace", "/arena/env_0/arena_env_node/ridgeback", "ROS namespace of the robot.")).value.rstrip("/")
         env_prefix = declare(self, Param[str]("env_frame_prefix", "env_0", "Environment TF prefix.")).value.strip("/")
