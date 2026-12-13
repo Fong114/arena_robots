@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import socket
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -116,10 +115,25 @@ def test_nav2_launch_passes_the_effective_mobile_file_when_mobile_is_overridden(
     mobile_file = Path(_launch_args(bringup)["mobile_caps"])
     try:
         assert yaml.safe_load(mobile_file.read_text()) == bringup.caps.mobile.raw
-        assert mobile_file.name == f"mobile_caps_{socket.gethostname()}_env_0_robot.yaml"
-        assert mobile_file.parent == Path(tempfile.gettempdir())
+        assert mobile_file.name.startswith("mobile_caps_")
+        assert mobile_file.parent == Path(tempfile.gettempdir()) / "arena_robots"
     finally:
         mobile_file.unlink()
+
+
+def test_same_namespace_bringups_keep_their_own_mobile_files(tmp_path: Path, write_urdf: Callable[..., None]) -> None:
+    view = _view(tmp_path, mobile=MOBILE)
+    write_urdf(view.path)
+    slow = Nav2Bringup(view, NAMESPACE, request=InstanceRequest(caps={"mobile.velocity_limits.linear": [-0.5, 1.0]}))
+    fast = Nav2Bringup(view, NAMESPACE, request=InstanceRequest(caps={"mobile.velocity_limits.linear": [-0.5, 2.0]}))
+    slow_file = _mobile_file(slow)
+    fast_file = _mobile_file(fast)
+    try:
+        assert yaml.safe_load(slow_file.read_text()) == slow.caps.mobile.raw
+        assert yaml.safe_load(fast_file.read_text()) == fast.caps.mobile.raw
+    finally:
+        slow_file.unlink()
+        fast_file.unlink()
 
 
 def test_nav2_launch_always_passes_the_effective_mobile_file_and_sensors(tmp_path: Path, write_urdf: Callable[..., None]) -> None:

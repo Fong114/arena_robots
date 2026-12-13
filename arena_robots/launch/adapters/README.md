@@ -51,9 +51,9 @@ runs, so the RL agent's `cmd_vel` is the only command.
 `base_frame` is the robot's effective `body.base_frame`, passed by `Nav2Bringup` and `DrlBringup`.
 
 `mobile_caps` and `sensors_json` are required. `mobile_caps` is the effective `mobile` cap of the
-instance, written by `Nav2Bringup` and `DrlBringup` (`Bringup.planner_launch_arguments`) to a per-instance
-temp YAML named `mobile_caps_<host>_<namespace>.yaml` in the temp dir, with the laser block of the
-rendered URDF. `sensors_json` is the instance's effective sensors with their URDF geometry, the only
+instance, written by `Nav2Bringup` and `DrlBringup` (`Bringup.planner_launch_arguments`) to the
+content-addressed temp YAML `arena_robots/mobile_caps_<sha256>.yaml` in the temp dir, with the laser block
+of the rendered URDF. `sensors_json` is the instance's effective sensors with their URDF geometry, the only
 source of the costmap observation sources. [`global_planner/nav2.launch.py`](../global_planner/nav2.launch.py)
 forwards both arguments to this file.
 
