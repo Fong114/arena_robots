@@ -43,6 +43,7 @@ class LeverDoorOpener(Node):
     MAX_HANDLE_FORCE_N: float = 22.0
     MAX_CONTACT_SPEED_MPS: float = 0.05
     FORCE_WINDOW_S: float = 0.2
+    TF_OUTAGE_S: float = 5.0
     BASE_RUN_IN_M: float = 0.6
 
     def __init__(self) -> None:
@@ -96,6 +97,8 @@ class LeverDoorOpener(Node):
         self._commanded_ee_speed: float = 0.0
         self._push_start_ee: tuple[float, float, float] | None = None
         self._arm_approach_start: float | None = None
+        self._ee_tf_lost_since: float | None = None
+        self._base_tf_lost_since: float | None = None
 
         self.get_logger().info("LeverDoorOpener ready. Trigger ~/open to start.")
 
@@ -143,6 +146,8 @@ class LeverDoorOpener(Node):
             self._contact_speed = None
             self._push_start_ee = None
             self._arm_approach_start = None
+            self._ee_tf_lost_since = None
+            self._base_tf_lost_since = None
             self._contact_data = False
             self._base_parked = False
             self._base_at_point = False
@@ -171,17 +176,21 @@ class LeverDoorOpener(Node):
             ee_tf = self._tf.lookup_transform(self._ref_frame, self._ee_frame, Time(), timeout=Duration(seconds=0.05))
             ee = (ee_tf.transform.translation.x, ee_tf.transform.translation.y, ee_tf.transform.translation.z)
         except TransformException:
-            if now - self._phase_start > 5.0 and self._phase != Phase.DRIVE_THROUGH:
+            self._ee_tf_lost_since = now if self._ee_tf_lost_since is None else self._ee_tf_lost_since
+            if now - self._ee_tf_lost_since > self.TF_OUTAGE_S and self._phase != Phase.DRIVE_THROUGH:
                 self._abort("TF lookup timeout")
             return
+        self._ee_tf_lost_since = None
 
         try:
             base_tf = self._tf.lookup_transform(self._ref_frame, self._base_frame, Time(), timeout=Duration(seconds=0.02))
         except TransformException:
             self._stop_all()
-            if now - self._phase_start > 5.0:
+            self._base_tf_lost_since = now if self._base_tf_lost_since is None else self._base_tf_lost_since
+            if now - self._base_tf_lost_since > self.TF_OUTAGE_S:
                 self._abort("base TF lookup timeout")
             return
+        self._base_tf_lost_since = None
         q = base_tf.transform.rotation
         base_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         base_along, base_lateral = self._door_coords(base_tf.transform.translation.x, base_tf.transform.translation.y)
