@@ -2,7 +2,7 @@
 <robot name="g1" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <!-- Unitree G1 29-DoF rev 1.0: unitree_ros robots/g1_description/g1_29dof_rev_1_0.urdf at de7f712
 (BSD-3-Clause, SHA-256 c0ae739c640c3e2c00d1bdd8810b5d6e59601487bd1a3995859f9543269ee5c8). Links, joints, inertials, limits and collisions are the upstream
-file's; names carry the prefix and meshes resolve in the sparse meshes submodule. -->
+file's. Names carry the prefix and meshes resolve in the sparse meshes submodule. -->
   <xacro:arg name="prefix" default="" />
   <xacro:arg name="sim_path" default="" />
   <xacro:arg name="namespace" default="" />

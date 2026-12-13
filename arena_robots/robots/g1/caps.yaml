@@ -1,8 +1,6 @@
 mobile:
   odom_frame: odom
-  is_holonomic: true
 
-  footprint: [[0.10, 0.225], [0.10, -0.225], [-0.10, -0.225], [-0.10, 0.225]]
   footprint_padding: 0.05
 
   fall:

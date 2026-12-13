@@ -11,8 +11,7 @@ from arena_robots.Robot import RobotIdentifier
 
 ROBOTS_DIR = Path(ARENA_ROBOTS_DIR) / "robots"
 DERIVED_KEYS = ("footprint", "radius", "is_holonomic", "sensor_frame")
-AUTHORED_EXCEPTIONS = {"g1": {"footprint", "is_holonomic"}, "h1": {"footprint", "is_holonomic"}, "h1_2": {"footprint", "is_holonomic"}}
-HOLONOMIC = {"a1", "go1", "mpo700", "rbkairos", "rbrobout", "rbvogui", "rskomnidirectional"}
+HOLONOMIC = {"a1", "g1", "go1", "h1", "h1_2", "mpo700", "rbkairos", "rbrobout", "rbvogui", "rskomnidirectional"}
 EXTENT_TOLERANCE = 5e-3
 
 OUTLINES = [
@@ -21,6 +20,7 @@ OUTLINES = [
     pytest.param("mpo700", True, (-0.476, 0.476, -0.324, 0.324), 0.523, id="swerve", marks=pytest.mark.requires_installed("mpo700")),
     pytest.param("rskomnidirectional", True, (-0.095, 0.063, -0.085, 0.085), 0.097, id="omni"),
     pytest.param("go1", True, (-0.188, 0.279, -0.047, 0.047), 0.279, id="legged"),
+    pytest.param("g1", True, (-0.081, 0.2413, -0.1817, 0.1817), 0.3001, id="humanoid", marks=pytest.mark.requires_installed("g1")),
 ]
 
 
@@ -40,8 +40,7 @@ def _view(model: str):
 
 @pytest.mark.parametrize("path", sorted(ROBOTS_DIR.glob("*/caps.yaml")), ids=lambda path: path.parent.name)
 def test_no_mobile_cap_file_authors_a_derived_key(path):
-    forbidden = set(DERIVED_KEYS) - AUTHORED_EXCEPTIONS.get(path.parent.name, set())
-    assert not set(yaml.safe_load(path.read_text())["mobile"]) & forbidden
+    assert not set(yaml.safe_load(path.read_text())["mobile"]) & set(DERIVED_KEYS)
 
 
 @pytest.mark.parametrize("model", sorted(path.parent.name for path in ROBOTS_DIR.glob("*/caps.yaml")))

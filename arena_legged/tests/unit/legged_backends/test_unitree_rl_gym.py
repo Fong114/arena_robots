@@ -76,6 +76,7 @@ def _reference_obs(
     ).astype(np.float32)
 
 
+@pytest.mark.network
 def test_observation_targets_and_deterministic_reset_against_torchscript_ref() -> None:
     contract = load_policy_contract(POLICY_PATH)
     weights_path = resolve_weights(contract.weights)
@@ -109,7 +110,6 @@ def test_observation_targets_and_deterministic_reset_against_torchscript_ref() -
     expected1 = contract.action_scale * raw1 + np.array(contract.default_angles, dtype=np.float32)
     np.testing.assert_allclose([targets1[n] for n in contract.joint_names], expected1, atol=1e-6)
 
-    # reset() clears LSTM hidden/cell state, last_action, and backend-owned t0.
     backend.reset()
     replay0 = backend.step(_make_state(contract, sim_time_s=5.0))
     np.testing.assert_allclose(
@@ -119,6 +119,7 @@ def test_observation_targets_and_deterministic_reset_against_torchscript_ref() -
     )
 
 
+@pytest.mark.network
 def test_missing_joint_and_nan_sensor_raise() -> None:
     contract = load_policy_contract(POLICY_PATH)
     backend = UnitreeRlGymBackend(contract, resolve_weights(contract.weights))

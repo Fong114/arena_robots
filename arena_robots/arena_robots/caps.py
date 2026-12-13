@@ -1370,10 +1370,10 @@ class RobotCaps:
         return copy.deepcopy(block)
 
     def holonomic(self) -> bool | None:
-        """Whether the base drives sideways: a mecanum, swerve or omni drive controller or a CHAMP gait, False for a base that does not drive, None without a control config or gait."""
+        """Whether the base drives sideways: a mecanum, swerve or omni drive controller, a CHAMP gait or a walking policy, False for a base that does not drive, None without a control config, gait or policy."""
         if self.view is None:
             return None
-        if (self.robot_dir / 'champ' / 'gait.yaml').is_file():
+        if (self.robot_dir / 'champ' / 'gait.yaml').is_file() or self.policy_spec is not None:
             return True
         if not (self._section('mobile') or {}).get('drive', True):
             return False
@@ -1419,7 +1419,13 @@ class RobotCaps:
         key = 'derived:mobile'
         if key not in self._cached:
             out: dict[str, typing.Any] = {}
-            outline = self.body.outline if self.view is not None else None
+            spec = self.policy_spec
+            if spec is not None:
+                from arena_robots import urdf_facts
+
+                outline = urdf_facts.collision_outline(self.rendered_urdf(), self.body.base_frame, positions=spec.initial_positions)
+            else:
+                outline = self.body.outline if self.view is not None else None
             if outline:
                 footprint = [[round(x, 4), round(y, 4)] for x, y in outline]
                 out['footprint'] = footprint

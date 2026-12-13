@@ -11,11 +11,11 @@ TRAINED_LINEAR_MAX = 1.0
 TRAINED_ANGULAR_MAX = 1.0
 
 LATERAL_LIMIT = {"g1": 0.3, "h1": 0.5, "h1_2": 0.5}
-FOOTPRINT_SPAN = {"g1": (0.20, 0.45, None), "h1": (0.28, 0.5071, 1e-3), "h1_2": (0.3687, 0.5317, 1e-3)}
+FOOTPRINT_SPAN = {"g1": (0.3223, 0.3634), "h1": (0.391, 0.5122), "h1_2": (0.3687, 0.516)}
 FALL_LIMITS = {"g1": (0.5, 0.8, 0.8), "h1": (0.5131, 1.0472, 1.0472), "h1_2": (0.5076, 1.0472, 1.0472)}
 
 
-@pytest.mark.parametrize("robot", FALL_LIMITS)
+@pytest.mark.parametrize("robot", [pytest.param(robot, marks=pytest.mark.requires_installed(robot)) for robot in FALL_LIMITS])
 def test_effective_caps_and_fall_limits(robot: str) -> None:
     pytest.importorskip("xacro", reason="xacro CLI required to render URDF")
     caps = RobotIdentifier(robot).resolve_sync().effective_caps({})
@@ -30,11 +30,11 @@ def test_effective_caps_and_fall_limits(robot: str) -> None:
     assert max(abs(vel["lateral"].min), abs(vel["lateral"].max)) <= TRAINED_LINEAR_MAX
     assert max(abs(vel["angular"].min), abs(vel["angular"].max)) <= TRAINED_ANGULAR_MAX
 
-    span_x, span_y, tolerance = FOOTPRINT_SPAN[robot]
+    span_x, span_y = FOOTPRINT_SPAN[robot]
     xs = [x for x, _ in mobile.footprint]
     ys = [y for _, y in mobile.footprint]
-    assert max(xs) - min(xs) == pytest.approx(span_x, abs=tolerance)
-    assert max(ys) - min(ys) == pytest.approx(span_y, abs=tolerance)
+    assert max(xs) - min(xs) == pytest.approx(span_x, abs=1e-3)
+    assert max(ys) - min(ys) == pytest.approx(span_y, abs=1e-3)
     assert mobile.footprint_padding == pytest.approx(0.05)
 
     assert mobile.laser is not None

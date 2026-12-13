@@ -57,6 +57,7 @@ def _unitree_reference_terms(
     )
 
 
+@pytest.mark.network
 def test_per_term_5_frame_history_matches_unitree_reference_and_runs_v0_onnx() -> None:
     contract = load_policy_contract(POLICY_PATH)
     weights_path = resolve_weights(contract.weights)
@@ -96,7 +97,6 @@ def test_per_term_5_frame_history_matches_unitree_reference_and_runs_v0_onnx() -
         np.testing.assert_allclose(target_vec, ref_targets, atol=1e-6)
         ref_last_action = ref_raw
 
-    # reset() clears ring buffers and last_action so next step replicates frame-0 5-copy fill.
     backend.reset()
     replay0 = backend.step(_make_state(contract, 0))
     first0 = UnitreeRlLabBackend(contract, weights_path).step(_make_state(contract, 0))
@@ -107,6 +107,7 @@ def test_per_term_5_frame_history_matches_unitree_reference_and_runs_v0_onnx() -
     )
 
 
+@pytest.mark.network
 def test_missing_joint_and_bad_onnx_shape_raise() -> None:
     contract = load_policy_contract(POLICY_PATH)
     weights_path = resolve_weights(contract.weights)
@@ -129,7 +130,6 @@ def test_missing_joint_and_bad_onnx_shape_raise() -> None:
 
     from types import MappingProxyType
 
-    # Real v0 ONNX expects [1, 480] input; a 12-joint x 5-frame contract expects [1, 225].
     wrong_in_contract = PolicyContract(
         backend=contract.backend,
         weights=contract.weights,
@@ -144,7 +144,6 @@ def test_missing_joint_and_bad_onnx_shape_raise() -> None:
     with pytest.raises(RuntimeError, match="input shape"):
         UnitreeRlLabBackend(wrong_in_contract, weights_path)
 
-    # 157 joints x 1 frame yields 480 obs inputs, exposing output mismatch against v0's 29 actions.
     wrong_out_names = tuple(f"j_{i}" for i in range(157))
     wrong_out_params = MappingProxyType({**contract.backend_params, "history_length": 1})
     wrong_out_contract = PolicyContract(

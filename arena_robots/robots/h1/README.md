@@ -12,7 +12,9 @@ velocity policy on MuJoCo physics, shown in any simulator.
 | Walking policy `motion.pt` and its gains and default pose | `deploy/pre_train/h1/motion.pt` and `deploy/deploy_mujoco/configs/h1.yaml` of [unitree_rl_gym](https://github.com/unitreerobotics/unitree_rl_gym) | `276801e`, SHA-256 of `motion.pt` `44a0fbceb81f3877833ae9a398d039bea1759cb0d3c8188181013885f70589eb` | BSD-3-Clause |
 | Trained command ranges and the drive train terms' model neutral pose | `legged_gym/envs/h1/h1_config.py` and `resources/robots/h1/h1.xml` of unitree_rl_gym | `276801e` | BSD-3-Clause |
 
-The xacro keeps the URDF's links, joints, inertials, limits and collisions unchanged. It adds
+The xacro keeps the URDF's links, joints, inertials and limits unchanged and replaces the
+collisions of pelvis, torso_link, both hip_yaw and hip_roll links, both shoulder_yaw and both
+elbow links with their meshes. It adds
 the frame prefix to every name, points the meshes at the submodule and appends the
 ros2_control block, whose position state `initial_value`s are the policy's standing pose
 (legs at its default angles, torso and arms at 0). The leg gains in `config/policies/rl_gym.yaml`

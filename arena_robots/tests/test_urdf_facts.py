@@ -284,6 +284,20 @@ def test_outline_includes_fixed_links_and_stl_and_excludes_links_behind_revolute
     assert min(ys) == pytest.approx(-0.25)
 
 
+def test_outline_at_joint_positions_places_every_link_at_its_pose() -> None:
+    urdf = """<robot name="arm">
+      <link name="base_link"><collision><geometry><box size="0.2 0.2 0.2"/></geometry></collision></link>
+      <link name="arm"><collision><origin xyz="0.5 0 0"/><geometry><box size="1.0 0.1 0.1"/></geometry></collision></link>
+      <joint name="shoulder" type="revolute"><parent link="base_link"/><child link="arm"/><axis xyz="0 0 1"/></joint>
+    </robot>"""
+    assert max(y for _, y in collision_outline(urdf, "base_link")) == pytest.approx(0.1)
+    posed = collision_outline(urdf, "base_link", positions={"shoulder": math.pi / 2})
+    assert posed is not None
+    assert max(y for _, y in posed) == pytest.approx(1.0)
+    assert max(x for x, _ in posed) == pytest.approx(0.1)
+    assert max(x for x, _ in collision_outline(urdf, "base_link", positions={})) == pytest.approx(1.0)
+
+
 def test_outline_reads_ascii_stl_and_honors_mesh_scale(tmp_path: Path) -> None:
     mesh = tmp_path / "strip.stl"
     _write_ascii_stl(mesh, _STRIP)

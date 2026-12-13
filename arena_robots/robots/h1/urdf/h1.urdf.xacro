@@ -1,11 +1,9 @@
 <?xml version="1.0"?>
 <!-- Unitree H1 (classic, 19 DoF): unitree_ros robots/h1_description/urdf/h1.urdf at de7f712
 (BSD-3-Clause, SHA-256 ebd495cba7887406c406b8441a5e2dd712f8da91dcb60e7b099cbfa3adf2efa5). Links, joints,
-inertials and limits are the upstream file's; names carry the prefix and meshes resolve in the sparse meshes
-submodule. The collision of a link whose vendored primitive is a 1-2 cm placeholder, so far below the link
-that its solid-primitive trace is 6x to 29x below the vendored inertia, is the link's own mesh instead:
-pelvis, torso_link, both hip_yaw and hip_roll links, both shoulder_yaw and both elbow links. Every other
-collision is the upstream primitive. -->
+inertials and limits are the upstream file's. Names carry the prefix and meshes resolve in the sparse meshes
+submodule. The collisions of pelvis, torso_link, both hip_yaw and hip_roll links, both shoulder_yaw and both
+elbow links are their own meshes, every other collision is the upstream primitive. -->
 <robot name="h1" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="prefix" default="" />
   <xacro:arg name="sim_path" default="" />

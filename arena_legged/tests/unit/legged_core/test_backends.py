@@ -15,6 +15,7 @@ from arena_legged.weights import resolve_weights
 POLICIES_DIR = Path(__file__).resolve().parents[4] / "arena_robots" / "robots" / "g1" / "config" / "policies"
 
 
+@pytest.mark.network
 def test_registry_instantiates_registered_backends_and_rejects_unknown() -> None:
     assert {"unitree_rl_gym", "unitree_rl_lab"} <= set(BACKEND_REGISTRY)
 

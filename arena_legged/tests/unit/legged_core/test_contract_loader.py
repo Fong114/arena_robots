@@ -47,7 +47,6 @@ def test_loads_real_rl_gym_and_rl_lab_v0_contracts() -> None:
     assert lab.imu_frames == ("imu_sensor_link", "imu_in_pelvis", "pelvis")
 
     with pytest.raises((AttributeError, TypeError)):
-        # Frozen contract: the rejected assignment is the assertion, so the checker is told it is deliberate.
         gym.control_dt_s = 0.05  # type: ignore[misc]
 
 
