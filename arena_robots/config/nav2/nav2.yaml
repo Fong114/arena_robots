@@ -151,7 +151,7 @@ local_costmap:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: True
         voxel_size: 0.1
-        voxel_decay: 15.0
+        voxel_decay: 2.0
         decay_model: 0
         mark_threshold: 0
         transform_tolerance: 0.3
