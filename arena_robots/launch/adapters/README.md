@@ -39,6 +39,15 @@ no scans and publishes no TF, and the simulator keeps `map -> odom`. Nav2's life
 manager brings `slam_toolbox` up before the costmaps, and its absolute `/map` and
 `/map_metadata` are remapped into the robot's namespace.
 
+Velocity commands run through a chain of stamped topics inside nav2
+(`enable_stamped_cmd_vel` in [`nav2.yaml`](../../config/nav2/nav2.yaml)):
+`controller_server` -> `cmd_vel_nav` -> `velocity_smoother` ->
+`cmd_vel_smoothed` (where `behavior_server` also publishes) ->
+`collision_monitor` -> `cmd_vel_monitored` -> `twist_unstamper` -> `cmd_vel`.
+`cmd_vel` stays the robot's public `Twist` topic. In `train_mode` the
+`collision_monitor` output goes to `cmd_vel_sink` and no `twist_unstamper`
+runs, so the RL agent's `cmd_vel` is the only command.
+
 `base_frame` is the robot's effective `body.base_frame`, passed by `Nav2Bringup` and `DrlBringup`.
 
 `mobile_caps` and `sensors_json` are required. `mobile_caps` is the effective `mobile` cap of the

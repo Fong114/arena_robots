@@ -86,7 +86,7 @@ def generate_launch_description():
                 # never overwrites the RL agent's velocity commands.
                 'map_topic': PythonExpression(['"', namespace.substitution, '/map" if "', mapping.substitution, '" == "slam" else "', arena_env_node.substitution, '/map"']),
                 'scan_topic': scan_topic.substitution,
-                'cmd_vel_out_topic': PythonExpression(['"cmd_vel_sink" if "', train_mode.substitution, '" == "true" else "cmd_vel"']),
+                'cmd_vel_out_topic': PythonExpression(['"cmd_vel_sink" if "', train_mode.substitution, '" == "true" else "cmd_vel_monitored"']),
                 'default_nav_to_pose_bt_xml': retrieve('bt_navigator/ros__parameters/default_nav_to_pose_bt_xml'),
                 'default_nav_through_poses_bt_xml': retrieve('bt_navigator/ros__parameters/default_nav_through_poses_bt_xml'),
                 'plugin_lib_names': retrieve('bt_navigator/ros__parameters/plugin_lib_names'),
@@ -132,6 +132,7 @@ def generate_launch_description():
     def launch_setup(context, *args, **kwargs):
         tgn = arena_env_node.substitution.perform(context)
         is_planner_only = planner_only.substitution.perform(context).lower() == 'true'
+        is_train_mode = train_mode.substitution.perform(context).lower() == 'true'
         mapping_mode = mapping.substitution.perform(context)
         if mapping_mode not in MAPPING_MODES:
             raise ValueError(f"mapping {mapping_mode!r} is none of {', '.join(MAPPING_MODES)}")
@@ -152,7 +153,7 @@ def generate_launch_description():
         else:
             lifecycle_nodes = full_lifecycle_nodes
             # cmd_vel chain: controller -> cmd_vel_nav -> smoother -> cmd_vel_smoothed <- behaviors
-            #                cmd_vel_smoothed -> collision_monitor -> cmd_vel (-> twist_stamper)
+            #                cmd_vel_smoothed -> collision_monitor -> cmd_vel_monitored -> twist_unstamper -> cmd_vel (-> twist_stamper)
             nav2_nodes = [
                 Node(
                     package='nav2_controller',
@@ -184,6 +185,8 @@ def generate_launch_description():
                 ),
                 Node(package='nav2_collision_monitor', executable='collision_monitor', name='collision_monitor', output='screen', parameters=[nav2_configured_params]),
             ]
+            if not is_train_mode:
+                nav2_nodes.append(Node(package='twist_stamper', executable='twist_unstamper', name='twist_unstamper', output='screen', remappings=[('cmd_vel_in', 'cmd_vel_monitored'), ('cmd_vel_out', 'cmd_vel')]))
 
         if slam:
             lifecycle_nodes = ['slam_toolbox', *lifecycle_nodes]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from conftest import until
@@ -150,14 +152,103 @@ class TestGotoPoseHandlerNav2Execute:
         assert feedback.distance_remaining == pytest.approx(1.5)
         assert feedback.eta_seconds == pytest.approx(3.0)
 
-    def test_beat_is_registered_for_the_goal_and_released_after_it(self, goto_rig):
-        goto_rig.nav2()
+    def test_beat_is_registered_at_the_first_controller_output_of_an_executing_follow_path_and_released_after_the_goal(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
         goto_rig.serve(_handler())
-        goto_rig.result(goto_rig.send())
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 1, "beat registration")
+        nav2.holding = False
+        goto_rig.result(handle)
         until(lambda: len(goto_rig.registrations) == 2, "beat release")
         acquired, released = goto_rig.registrations
         assert [(channel.hard, channel.period_s) for channel in acquired] == [(True, pytest.approx(0.1))]
         assert released == []
+
+    def test_beat_stays_idle_while_nav2_plans_without_controller_output(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        time.sleep(0.5)
+        assert goto_rig.registrations == []
+        nav2.holding = False
+        goto_rig.result(handle)
+        assert goto_rig.registrations == []
+
+    def test_controller_output_without_an_executing_follow_path_does_not_gate(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.controller_output()
+        time.sleep(0.5)
+        assert goto_rig.registrations == []
+        nav2.holding = False
+        goto_rig.result(handle)
+
+    def test_beat_is_released_when_follow_path_stops_executing_and_registered_again_at_the_next_output(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 1, "beat registration")
+        goto_rig.follow_path(executing=False)
+        until(lambda: len(goto_rig.registrations) == 2, "beat release")
+        goto_rig.follow_path(executing=True)
+        time.sleep(0.3)
+        assert len(goto_rig.registrations) == 2
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 3, "beat registered again")
+        nav2.holding = False
+        goto_rig.result(handle)
+        until(lambda: len(goto_rig.registrations) == 4, "beat release after the goal")
+        assert [len(channels) for channels in goto_rig.registrations] == [1, 0, 1, 0]
+
+    def test_follow_path_ending_after_the_node_left_its_executor_releases_nothing(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        handler = goto_rig.serve(_handler())
+        goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 1, "beat registration")
+        goto_rig.node.executor = None
+        handler._idle()
+        assert len(goto_rig.registrations) == 1
+        nav2.holding = False
+
+    def _gating_at(self, goto_rig, seconds):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        stamps = goto_rig.heartbeats()
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 1, "beat registration")
+        goto_rig.clock(seconds)
+        goto_rig.controller_output()
+        until(lambda: seconds in stamps, f"heartbeat at {seconds}")
+        return nav2, handle, stamps
+
+    def test_controller_output_heard_before_its_tick_beats_at_the_controller_stamp(self, goto_rig):
+        nav2, handle, stamps = self._gating_at(goto_rig, 100.0)
+        goto_rig.clock(100.06)
+        goto_rig.controller_output(100.1)
+        until(lambda: max(stamps) > 100.0, "heartbeat of the next output")
+        assert max(stamps) == pytest.approx(100.1)
+        nav2.holding = False
+        goto_rig.result(handle)
+
+    def test_controller_output_heard_after_its_tick_beats_at_the_controller_stamp(self, goto_rig):
+        nav2, handle, stamps = self._gating_at(goto_rig, 100.0)
+        goto_rig.clock(100.2)
+        goto_rig.controller_output(100.1)
+        until(lambda: max(stamps) > 100.0, "heartbeat of the next output")
+        assert max(stamps) == pytest.approx(100.1)
+        nav2.holding = False
+        goto_rig.result(handle)
 
 
 _XY = "goal_checker.xy_goal_tolerance"

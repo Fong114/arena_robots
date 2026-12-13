@@ -5,14 +5,15 @@ from typing import TYPE_CHECKING
 
 import rclpy.time
 import tf2_ros
-from action_msgs.msg import GoalStatus
+from action_msgs.msg import GoalStatus, GoalStatusArray
 from arena_robots_msgs.action import GotoPose
-from geometry_msgs.msg import PoseStamped, Quaternion, Twist
+from geometry_msgs.msg import PoseStamped, Quaternion, TwistStamped
 from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
+from rclpy.qos import qos_profile_action_status_default
 
 from arena_robots.lockstep_beat import LockstepBeat
 from arena_robots.task_server_handlers import NativeGoals, TaskHandler, _await_within, _executor_sleep
@@ -68,10 +69,33 @@ class GotoPoseHandlerNav2(TaskHandler[GotoPose.Goal, GotoPose.Feedback, GotoPose
         self._drive_client = ActionClient(node, DriveOnHeading, str(bringup.namespace("drive_on_heading")))
         self._beat = LockstepBeat(node, "nav")
         self._beat_period: float | None = None
+        self._period = _CONTROLLER_PERIOD_FALLBACK
+        self._executing = 0
+        self._following = False
+        self._gating = False
         self._nav2_goals = NativeGoals()
         self._base_frame = bringup.frame + bringup.caps.body.base_frame
         self._checker_defaults: dict[str, float] | None = None
-        node.create_subscription(Twist, str(bringup.namespace("cmd_vel_nav")), lambda _msg: self._beat.pulse(), 10)
+        node.create_subscription(TwistStamped, str(bringup.namespace("cmd_vel_nav")), self._on_controller_output, 10)
+        node.create_subscription(GoalStatusArray, str(bringup.namespace("follow_path", "_action", "status")), self._on_follow_path_status, qos_profile_action_status_default)
+
+    def _on_follow_path_status(self, msg: GoalStatusArray) -> None:
+        self._following = any(status.status == GoalStatus.STATUS_EXECUTING for status in msg.status_list)
+        if not self._following:
+            self._idle()
+
+    def _on_controller_output(self, msg: TwistStamped) -> None:
+        """Gate the sim on the nav beat from the first controller output of an executing FollowPath goal."""
+        if self._following and self._executing > 0 and not self._gating:
+            self._gating = True
+            self._node.executor.create_task(self._beat.acquire(self._period))
+        self._beat.pulse(msg.header.stamp)
+
+    def _idle(self) -> None:
+        executor = self._node.executor
+        if self._gating and executor is not None:
+            self._gating = False
+            executor.create_task(self._beat.release())
 
     async def _controller_period(self) -> float:
         """One controller tick in sim seconds, read once from controller_server."""
@@ -109,11 +133,16 @@ class GotoPoseHandlerNav2(TaskHandler[GotoPose.Goal, GotoPose.Feedback, GotoPose
                 return result
             await _executor_sleep(self._node, 0.1, wall=True)
 
-        await self._beat.acquire(await self._controller_period())
+        self._period = await self._controller_period()
+        self._executing += 1
         try:
             along = self._straight_distance(arena_goal)
             if along is not None:
-                straight = await self._drive_straight(goal_handle, along, result)
+                await self._beat.acquire(self._period)
+                try:
+                    straight = await self._drive_straight(goal_handle, along, result)
+                finally:
+                    await self._beat.release()
                 if straight is not None:
                     return straight
             restore = await self._tighten_checker(arena_goal)
@@ -123,7 +152,9 @@ class GotoPoseHandlerNav2(TaskHandler[GotoPose.Goal, GotoPose.Feedback, GotoPose
                 if restore:
                     await self._set_parameters(restore)
         finally:
-            await self._beat.release()
+            self._executing -= 1
+            if self._executing == 0:
+                self._idle()
 
     def _straight_distance(self, goal: GotoPose.Goal) -> float | None:
         """The signed distance along the base heading when the goal is a short straight move within tolerance, else None."""
