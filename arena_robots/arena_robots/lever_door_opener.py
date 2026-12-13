@@ -45,6 +45,8 @@ class LeverDoorOpener(Node):
     MAX_CONTACT_SPEED_MPS: float = 0.05
     FORCE_WINDOW_S: float = 0.2
     TF_OUTAGE_S: float = 5.0
+    PRESS_DEPTH_M: float = 0.065
+    PRESS_STALL_S: float = 2.0
     BASE_RUN_IN_M: float = 0.6
 
     def __init__(self, parameter_overrides: Sequence[Parameter] = ()) -> None:
@@ -100,6 +102,8 @@ class LeverDoorOpener(Node):
         self._arm_approach_start: float | None = None
         self._ee_tf_lost_since: float | None = None
         self._base_tf_lost_since: float | None = None
+        self._press_depth: float = -math.inf
+        self._press_progress_at: float = 0.0
 
         self.get_logger().info("LeverDoorOpener ready. Trigger ~/open to start.")
 
@@ -223,6 +227,7 @@ class LeverDoorOpener(Node):
                 if dist < 0.035:
                     self._stop_all()
                     self._transition(Phase.DESCEND_AND_PRESS, f"Above lever (dist={dist:.3f}m). Descending...")
+                    self._press_depth, self._press_progress_at = -math.inf, now
                 elif now - self._arm_approach_start > 10.0:
                     self._abort(f"Arm could not reach the lever (dist={dist:.3f}m)")
 
@@ -233,12 +238,14 @@ class LeverDoorOpener(Node):
                 press_speed = 0.0
 
             descent = self._lever_xyz[2] - ee[2]
-            if descent >= 0.065 or (now - self._phase_start > 5.0 and descent >= 0.040):
+            if descent > self._press_depth + 0.002:
+                self._press_depth, self._press_progress_at = descent, now
+            if descent >= self.PRESS_DEPTH_M:
                 self._stop_arm()
                 self._push_start_ee = ee
                 self._transition(Phase.PUSH_DOOR, f"Lever pressed ({descent * 100:.1f}cm). Pushing door open...")
-            elif now - self._phase_start > 5.0:
-                self._abort(f"Could not press lever: descent={descent * 100:.1f}cm")
+            elif now - self._press_progress_at > self.PRESS_STALL_S:
+                self._abort(f"Could not press lever: stuck at descent={descent * 100:.1f}cm")
             else:
                 self._send_servo_vel_raw(0.0, 0.0, -press_speed)
 

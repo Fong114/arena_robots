@@ -26,14 +26,14 @@ ForceModel = Callable[["Rig"], float | None]
 
 
 def lever_force(press_n: float = 10.0, push_n: float | None = None) -> ForceModel:
-    """Force on the wrist while it is over the lever and below its top, `push_n` once it is down past 6 cm."""
+    """Force on the wrist while it is over the lever and below its top, `push_n` once it is pressed past 6.6 cm."""
 
     def force(rig: "Rig") -> float | None:
         x, y, z = rig.ee_in_door_frame
         depth = LEVER[2] - z
         if not 0.0 < depth <= 0.1 or abs(y - LEVER[1]) > 0.04 or x < LEVER[0] - 0.04:
             return 0.0
-        return press_n if push_n is None or depth < 0.06 else push_n
+        return press_n if push_n is None or depth < 0.066 else push_n
 
     return force
 
@@ -54,6 +54,8 @@ class Rig(Node):
         self.arm_cmd = TwistStamped()
         self.ee_parent = MAP
         self.hold_ee = False
+        self.servo_gain = 1.0
+        self.z_floor = -math.inf
         self.after_step: Callable[[Rig], None] = lambda rig: None
         self._clock = self.create_publisher(Clock, "/clock", 10)
         self._contact = self.create_publisher(Contacts, f"{ROBOT_NS}/arm/contact", 10)
@@ -110,7 +112,8 @@ class Rig(Node):
         self.base[1] += v * math.sin(self.base[2]) * dt
         self.base[2] += wz * dt
         lin = self.arm_cmd.twist.linear
-        self.arm = [self.arm[0] + lin.x * dt, self.arm[1] + lin.y * dt, self.arm[2] + lin.z * dt]
+        gain = self.servo_gain
+        self.arm = [self.arm[0] + gain * lin.x * dt, self.arm[1] + gain * lin.y * dt, max(self.arm[2] + gain * lin.z * dt, self.z_floor)]
         stamp = Clock()
         stamp.clock.sec, stamp.clock.nanosec = divmod(self.ns, 1_000_000_000)
         self._clock.publish(stamp)
@@ -138,6 +141,7 @@ class Harness:
     def __init__(self, opener: LeverDoorOpener, rig: Rig, metrics: Path) -> None:
         self.opener, self.rig, self.metrics = opener, rig, metrics
         self.executor = SingleThreadedExecutor()
+        self._ticking = True
         self.executor.add_node(opener)
         self.executor.add_node(rig)
         self._open = rig.create_client(Trigger, "/lever_door_opener/open")
@@ -146,9 +150,10 @@ class Harness:
     def pump(self, steps: int = 1) -> None:
         for _ in range(steps):
             self.rig.step()
-            deadline = time.monotonic() + 0.1
+            deadline = time.monotonic() + (0.1 if self._ticking else 0.01)
             while not self.rig.ticked and time.monotonic() < deadline:
                 self.executor.spin_once(timeout_sec=0.005)
+            self._ticking = self.rig.ticked
 
     def call(self, service: str) -> Trigger.Response:
         client = self._open if service == "open" else self._stop
@@ -296,6 +301,30 @@ def test_a_run_fails_without_a_measured_contact(make_harness: Callable[..., Harn
     assert data["speed_pass"] is False
     assert data["verdict"] == "FAIL"
     assert data["reason"] == reason
+
+
+def test_the_press_reaches_its_depth_on_an_arm_slower_than_commanded(make_harness: Callable[..., Harness]):
+    harness = make_harness(force=lever_force(10.0))
+    harness.rig.servo_gain = 0.5
+    depths: list[float] = []
+
+    def depth_at_push(rig: Rig) -> None:
+        if not depths and rig.arm_cmd.twist.linear.x > 0.05:
+            depths.append(LEVER[2] - rig.ee[2])
+
+    harness.rig.after_step = depth_at_push
+    assert harness.call("open").success is True
+    assert harness.run_until_metrics(90.0)["verdict"] == "SUCCESS"
+    assert depths[0] >= 0.065
+
+
+def test_a_stuck_lever_aborts_the_press(make_harness: Callable[..., Harness]):
+    harness = make_harness(force=lever_force(10.0))
+    harness.rig.z_floor = LEVER[2] - 0.03
+    assert harness.call("open").success is True
+    harness.pump(int(30e9 / STEP_NS))
+    assert harness.call("open").message == "Arm opening sequence started"
+    assert not harness.metrics.exists()
 
 
 def test_a_short_tool_frame_outage_late_in_a_phase_does_not_abort(make_harness: Callable[..., Harness]):
