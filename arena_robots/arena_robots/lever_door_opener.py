@@ -172,6 +172,12 @@ class LeverDoorOpener(Node):
             return
 
         now = self._now()
+        if self._phase == Phase.DRIVE_THROUGH and now - self._phase_start > self._drive_duration:
+            self._stop_all()
+            self._transition(Phase.DONE)
+            self._report_and_save_metrics()
+            return
+
         try:
             ee_tf = self._tf.lookup_transform(self._ref_frame, self._ee_frame, Time(), timeout=Duration(seconds=0.05))
             ee = (ee_tf.transform.translation.x, ee_tf.transform.translation.y, ee_tf.transform.translation.z)
@@ -263,12 +269,7 @@ class LeverDoorOpener(Node):
 
         elif self._phase == Phase.DRIVE_THROUGH:
             self._stop_arm()
-            if now - self._phase_start > self._drive_duration:
-                self._stop_all()
-                self._transition(Phase.DONE)
-                self._report_and_save_metrics()
-            else:
-                self._send_base_vel(0.35, 0.0, steer)
+            self._send_base_vel(0.35, 0.0, steer)
 
     def _door_coords(self, x: float, y: float) -> tuple[float, float]:
         dx, dy = x - self._door_center[0], y - self._door_center[1]
