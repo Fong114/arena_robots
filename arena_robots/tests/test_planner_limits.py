@@ -62,6 +62,19 @@ class TestClamp:
         assert limits.angular.max == pytest.approx(2.0)
         assert len(caps.warnings()) == 1
 
+    def test_planner_limits_default_to_authored_base_limits(self, tmp_path: Path):
+        robot_dir = tmp_path / "robot"
+        robot_dir.mkdir()
+        mobile = {"radius": 0.3, "limits": {"velocity": {"linear": [-0.5, 0.5], "lateral": [-0.3, 0.3], "angular": [-0.5, 0.5]}, "acceleration": {"linear": 1.0, "angular": 2.0}}}
+        (robot_dir / "caps.yaml").write_text(yaml.safe_dump({"mobile": mobile}))
+        caps = RobotCaps(robot_dir, overrides={})
+        limits = caps.mobile.velocity_limits
+        assert limits is not None
+        assert limits.lateral is not None
+        assert ((limits.linear.min, limits.linear.max), (limits.lateral.min, limits.lateral.max), (limits.angular.min, limits.angular.max)) == ((-0.5, 0.5), (-0.3, 0.3), (-0.5, 0.5))
+        assert caps.mobile.raw["acceleration_limits"] == {"linear": 1.0, "angular": 2.0}
+        assert caps.warnings() == []
+
     def test_dict_form_keeps_its_form(self, tmp_path: Path):
         caps = _caps(tmp_path, velocity_limits={"linear": {"min": -2.0, "max": 2.0}, "angular": [-2.0, 2.0]})
         assert caps.mobile.raw["velocity_limits"]["linear"] == {"min": -1.0, "max": 1.0}

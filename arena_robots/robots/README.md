@@ -258,7 +258,8 @@ source of the actuator limits: an axis it names replaces the same axis of
 `planar.velocity` or `planar.acceleration`, and the effective cap carries
 `limits` in their place. `velocity_limits` and `acceleration_limits` are
 clamped to it on every axis, and a file whose planner limit exceeds it warns in
-`robots_check`.
+`robots_check`. A file that authors `limits` and leaves out a planner limit
+plans with the authored `limits` in its place.
 
 `climbs` lists the world stair kinds (`stairs`, `escalator`) the base can
 drive through. Cross-level routing sends the robot through the boarding half of

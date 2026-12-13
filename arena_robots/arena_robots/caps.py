@@ -413,7 +413,7 @@ def _clamp_to_limits(data: dict[str, typing.Any], notes: list[str]) -> None:
 
 
 def normalize_mobile(data: dict[str, typing.Any], overrides: typing.Mapping[str, object], *, label: str, known: frozenset[str], notes: list[str] | None = None) -> dict[str, typing.Any]:
-    """The mobile cap with ``limits`` materialized from ``planar``, ``actions.continuous`` defaulted to ``velocity_limits``, ``overrides`` applied, and the planner limits clamped to ``limits`` on every axis, a clamp noted unless an override of ``limits`` caused it."""
+    """The mobile cap with the planner limits defaulted to an authored ``limits``, ``limits`` materialized from ``planar``, ``actions.continuous`` defaulted to ``velocity_limits``, ``overrides`` applied, and the planner limits clamped to ``limits`` on every axis, a clamp noted unless an override of ``limits`` caused it."""
     for path in overrides:
         head, _, rest = path.partition('.')
         section = rest.partition('.')[0]
@@ -421,6 +421,9 @@ def normalize_mobile(data: dict[str, typing.Any], overrides: typing.Mapping[str,
             raise ValueError(f"{label}: cap override '{path}': the base's {section} limits live in 'limits', override 'limits.{rest}' (planar keeps gain, lag, traction, pivot and timeout)")
     declared = data.get('limits')
     out = copy.deepcopy(data)
+    for planner, section in (('velocity_limits', 'velocity'), ('acceleration_limits', 'acceleration')):
+        if planner not in out and isinstance(declared, dict) and isinstance(declared.get(section), dict):
+            out[planner] = copy.deepcopy(declared[section])
     actions = out.get('actions')
     if isinstance(actions, dict) and 'continuous' not in actions and isinstance(out.get('velocity_limits'), dict):
         envelope = {axis: Range.from_value(value, f'velocity_limits.{axis}') for axis, value in out['velocity_limits'].items()}
