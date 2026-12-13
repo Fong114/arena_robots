@@ -47,6 +47,7 @@ class LeverDoorOpener(Node):
     TF_OUTAGE_S: float = 5.0
     PRESS_DEPTH_M: float = 0.065
     PRESS_STALL_S: float = 2.0
+    BASE_TELEPORT_MPS: float = 2.0
     BASE_RUN_IN_M: float = 0.6
 
     def __init__(self, parameter_overrides: Sequence[Parameter] = ()) -> None:
@@ -104,6 +105,7 @@ class LeverDoorOpener(Node):
         self._base_tf_lost_since: float | None = None
         self._press_depth: float = -math.inf
         self._press_progress_at: float = 0.0
+        self._last_base: tuple[float, float, float] | None = None
 
         self.get_logger().info("LeverDoorOpener ready. Trigger ~/open to start.")
 
@@ -153,6 +155,7 @@ class LeverDoorOpener(Node):
             self._arm_approach_start = None
             self._ee_tf_lost_since = None
             self._base_tf_lost_since = None
+            self._last_base = None
             self._contact_data = False
             self._base_parked = False
             self._base_at_point = False
@@ -202,6 +205,18 @@ class LeverDoorOpener(Node):
                 self._abort("base TF lookup timeout")
             return
         self._base_tf_lost_since = None
+        base_xy = (base_tf.transform.translation.x, base_tf.transform.translation.y)
+        base_time = Time.from_msg(base_tf.header.stamp).nanoseconds * 1e-9
+        teleported = self._last_base is not None and math.dist(base_xy, self._last_base[:2]) > self.BASE_TELEPORT_MPS * max(base_time - self._last_base[2], 0.02)
+        self._last_base = (*base_xy, base_time)
+        if teleported and self._phase == Phase.DRIVE_THROUGH:
+            self._stop_all()
+            self._transition(Phase.DONE, "Robot was reset after the drive through")
+            self._report_and_save_metrics()
+            return
+        if teleported:
+            self._abort(f"robot was reset in {self._phase.name}")
+            return
         q = base_tf.transform.rotation
         base_yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
         base_along, base_lateral = self._door_coords(base_tf.transform.translation.x, base_tf.transform.translation.y)

@@ -327,6 +327,39 @@ def test_a_stuck_lever_aborts_the_press(make_harness: Callable[..., Harness]):
     assert not harness.metrics.exists()
 
 
+def teleport_when(started: Callable[[Rig], bool]) -> Callable[[Rig], None]:
+    """Move the base 2 m back along the door axis, as an episode reset does, once `started` holds, and crash the wrist 0.5 s later."""
+    moved: list[float] = []
+
+    def step(rig: Rig) -> None:
+        if not moved and started(rig):
+            moved.append(rig.t)
+            rig.base[0] -= 2.0 * math.cos(rig.base[2])
+            rig.base[1] -= 2.0 * math.sin(rig.base[2])
+        elif moved and rig.t - moved[0] > 0.5:
+            rig.force = lambda rig: 500.0
+
+    return step
+
+
+def test_a_reset_after_the_drive_through_finishes_the_run_without_the_crash(make_harness: Callable[..., Harness]):
+    harness = make_harness(force=lever_force(10.0))
+    harness.rig.after_step = teleport_when(lambda rig: rig.base_cmd.linear.x == pytest.approx(0.35))
+    assert harness.call("open").success is True
+    data = harness.run_until_metrics()
+    assert data["verdict"] == "SUCCESS"
+    assert data["peak_handle_force_n"] == pytest.approx(10.0)
+
+
+def test_a_reset_during_the_push_aborts_the_run(make_harness: Callable[..., Harness]):
+    harness = make_harness(force=lever_force(10.0))
+    harness.rig.after_step = teleport_when(lambda rig: rig.arm_cmd.twist.linear.x > 0.05)
+    assert harness.call("open").success is True
+    harness.pump(int(30e9 / STEP_NS))
+    assert harness.call("open").message == "Arm opening sequence started"
+    assert not harness.metrics.exists()
+
+
 def test_a_short_tool_frame_outage_late_in_a_phase_does_not_abort(make_harness: Callable[..., Harness]):
     harness = make_harness(force=lever_force(10.0))
     assert harness.call("open").success is True

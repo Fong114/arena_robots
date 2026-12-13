@@ -99,7 +99,8 @@ run. A run that finishes writes the ADA check to `metrics_file`: the peak handle
 moving average of the wrist contact force, limit 22 N), the contact speed (the commanded end-effector
 speed at the first wrist contact, limit 0.05 m/s), a pass flag for each, `verdict` (`SUCCESS` or
 `FAIL`) and a `reason` when no contact was measured. An aborted run logs its reason and writes no
-metrics.
+metrics. An episode reset that moves the robot ends a run in its drive through with the metrics
+gathered before it and aborts a run in any earlier phase.
 
 The `lever_door_testbed` world holds the door at the defaults above, its scenarios `pose_1`,
 `pose_2` and `pose_3` start the robot in front of it on the door axis or off it to either side, and
