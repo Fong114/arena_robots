@@ -49,6 +49,13 @@ def test_binding_speed_follows_the_instance_params():
     assert slow.max_linear_mps == pytest.approx(1.0)
 
 
+def test_binding_lists_the_odom_every_simulator_publishes_first():
+    binding = fleet.RobotBinding.resolve(name="a", model="jackal", namespace="/a", frame_prefix="a")
+    body = instance_caps("jackal", {}).body
+    assert binding.odom_topics[0] == "/a/odom"
+    assert f"/a/{body.odom_topic}" in binding.odom_topics
+
+
 def test_fleet_cap_overrides_parse_the_params_json():
     params = {"lidar@front": "jackal_default", "cap:mobile.velocity_limits.linear": "[-0.5, 1.0]", "cap:arm.arm.stall_time": "2.0", "cap:mobile.acceleration_limits": '{"scale": 0.5}'}
     assert fleet_cap_overrides(params) == {"mobile.velocity_limits.linear": [-0.5, 1.0], "arm.arm.stall_time": 2.0, "mobile.acceleration_limits": {"scale": 0.5}}
