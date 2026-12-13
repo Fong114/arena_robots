@@ -281,7 +281,6 @@ collision_monitor:
     # 2) Velocity topics
     # Full chain: controller_server -> "cmd_vel_nav" -> velocity_smoother -> "cmd_vel_smoothed" -> collision_monitor -> "cmd_vel_monitored" -> twist_unstamper -> "cmd_vel"
     cmd_vel_in_topic:  "cmd_vel_smoothed"
-    cmd_vel_out_topic: "${cmd_vel_out_topic:-cmd_vel_monitored}"
 
     # 3) Timers & lifecycles
     use_sim_time:         true

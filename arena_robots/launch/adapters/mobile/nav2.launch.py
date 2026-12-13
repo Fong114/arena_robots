@@ -16,7 +16,7 @@ from launch.actions import GroupAction, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import PathJoinSubstitution
 from launch_ros.actions import Node, SetRemap
-from launch_ros.descriptions import ParameterFile
+from launch_ros.descriptions import ParameterFile, ParameterValue
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
 
@@ -81,12 +81,8 @@ def generate_launch_description():
                 **arena_env_node.dict,
                 **env_namespace.dict,
                 'namespace': namespace.substitution,
-                # In train_mode the RL environment publishes cmd_vel directly.
-                # Redirect the collision_monitor output to a dead topic so it
-                # never overwrites the RL agent's velocity commands.
                 'map_topic': PythonExpression(['"', namespace.substitution, '/map" if "', mapping.substitution, '" == "slam" else "', arena_env_node.substitution, '/map"']),
                 'scan_topic': scan_topic.substitution,
-                'cmd_vel_out_topic': PythonExpression(['"cmd_vel_sink" if "', train_mode.substitution, '" == "true" else "cmd_vel_monitored"']),
                 'default_nav_to_pose_bt_xml': retrieve('bt_navigator/ros__parameters/default_nav_to_pose_bt_xml'),
                 'default_nav_through_poses_bt_xml': retrieve('bt_navigator/ros__parameters/default_nav_through_poses_bt_xml'),
                 'plugin_lib_names': retrieve('bt_navigator/ros__parameters/plugin_lib_names'),
@@ -183,10 +179,25 @@ def generate_launch_description():
                     parameters=[nav2_configured_params],
                     remappings=[('cmd_vel', 'cmd_vel_nav'), ('smoothed_cmd_vel', 'cmd_vel_smoothed')],
                 ),
-                Node(package='nav2_collision_monitor', executable='collision_monitor', name='collision_monitor', output='screen', parameters=[nav2_configured_params]),
+                Node(
+                    package='nav2_collision_monitor',
+                    executable='collision_monitor',
+                    name='collision_monitor',
+                    output='screen',
+                    parameters=[nav2_configured_params, {'cmd_vel_out_topic': 'cmd_vel_sink' if is_train_mode else 'cmd_vel_monitored'}],
+                ),
             ]
             if not is_train_mode:
-                nav2_nodes.append(Node(package='twist_stamper', executable='twist_unstamper', name='twist_unstamper', output='screen', remappings=[('cmd_vel_in', 'cmd_vel_monitored'), ('cmd_vel_out', 'cmd_vel')]))
+                nav2_nodes.append(
+                    Node(
+                        package='twist_stamper',
+                        executable='twist_unstamper',
+                        name='twist_unstamper',
+                        output='screen',
+                        parameters=[{'use_sim_time': ParameterValue(use_sim_time.substitution, value_type=bool)}],
+                        remappings=[('cmd_vel_in', 'cmd_vel_monitored'), ('cmd_vel_out', 'cmd_vel')],
+                    )
+                )
 
         if slam:
             lifecycle_nodes = ['slam_toolbox', *lifecycle_nodes]
