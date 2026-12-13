@@ -70,3 +70,43 @@ the sensor type of a microphone array in a robot's `sensors:` list.
 
 Launch, CLI, and Python examples for sending goals to a robot without
 task_generator: see [DRIVING.md](DRIVING.md).
+
+## Lever door opener
+
+`lever_door_opener` ([lever_door_opener.py](arena_robots/arena_robots/lever_door_opener.py)) parks a
+mobile manipulator in front of a latched lever door, presses the lever with the arm, pushes the door
+open, retracts the arm and drives the base through. It drives the arm through MoveIt Servo twists
+and the base through `cmd_vel`, so it needs an arm whose cap enables `moveit.servo` (the
+`ridgeback_plus` preset) and the wrist contact sensor, which only MuJoCo publishes. It is not part of
+any launch file: start it by hand next to a running env, then trigger it.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `robot_namespace` | `/arena/env_0/arena_env_node/ridgeback` | namespace of the robot's `cmd_vel`, `servo_node` and `arm/contact` |
+| `env_frame_prefix` | `env_0` | TF prefix of the env, the default `reference_frame` is `<prefix>/map` |
+| `robot_frame_prefix` | `env_0/ridgeback` | TF prefix of the robot, the defaults of `ee_frame` (`arm_tool0`) and `base_frame` (`base_link`) hang off it |
+| `door_x`, `door_y`, `door_yaw` | `8.0`, `2.0`, `0.0` | center of the door opening and the direction it opens in, in `reference_frame` |
+| `base_standoff` | `0.58` | distance of the base from the door plane while the arm presses the lever |
+| `lever_x`, `lever_y`, `lever_z` | `7.91`, `1.71`, `1.01` | lever handle target |
+| `approach_clearance` | `0.05` | height above the handle the arm approaches to before it presses |
+| `push_distance` | `0.65` | how far the arm pushes the door open |
+| `drive_duration` | `7.5` | seconds the base drives through the opening |
+| `metrics_file` | `/opt/arena_ws/data/lever_door_metrics.json` | where a finished run writes its metrics |
+
+`~/open` (`std_srvs/Trigger`) starts a run and is refused while one is in progress or while the
+servo's `switch_command_type` service is missing, `~/stop` stops the arm and the base and aborts the
+run. A run that finishes writes the ADA check to `metrics_file`: the peak handle force (a 0.2 s
+moving average of the wrist contact force, limit 22 N), the contact speed (the commanded end-effector
+speed at the first wrist contact, limit 0.05 m/s), a pass flag for each, `verdict` (`SUCCESS` or
+`FAIL`) and a `reason` when no contact was measured. An aborted run logs its reason and writes no
+metrics.
+
+The `lever_door_testbed` world holds the door at the defaults above, its scenarios `pose_1`,
+`pose_2` and `pose_3` start the robot in front of it on the door axis or off it to either side, and
+the episode's robot phase completes once the robot is in the hall behind the door:
+
+```
+arena launch sim:=mujoco world:=lever_door_testbed robot:=ridgeback_plus task.robots:=scenario task.obstacles:=scenario task.scenario.file:=pose_1
+ros2 run arena_robots lever_door_opener
+ros2 service call /lever_door_opener/open std_srvs/srv/Trigger
+```
