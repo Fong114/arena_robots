@@ -93,9 +93,7 @@ class LeverDoorOpener(Node):
         self._force_window: deque[tuple[float, float]] = deque()
         self._peak_force: float = 0.0
         self._contact_speed: float | None = None
-        self._last_ee_pos: tuple[float, float, float] | None = None
-        self._last_ee_time: float = 0.0
-        self._ee_speed: float = 0.0
+        self._commanded_ee_speed: float = 0.0
         self._push_start_ee: tuple[float, float, float] | None = None
         self._arm_approach_start: float | None = None
 
@@ -118,8 +116,12 @@ class LeverDoorOpener(Node):
         self._force_window.append((stamp, self._contact_force))
         while self._force_window[0][0] < stamp - self.FORCE_WINDOW_S:
             self._force_window.popleft()
-        if self._phase not in (Phase.IDLE, Phase.DONE, Phase.ABORTED):
-            self._peak_force = max(self._peak_force, sum(force for _, force in self._force_window) / len(self._force_window))
+        if self._phase in (Phase.IDLE, Phase.DONE, Phase.ABORTED):
+            return
+        self._peak_force = max(self._peak_force, sum(force for _, force in self._force_window) / len(self._force_window))
+        if self._contact_force > 0.5 and self._contact_speed is None:
+            self._contact_speed = self._commanded_ee_speed
+            self.get_logger().info(f"Contact detected in {self._phase.name} at commanded speed: {self._contact_speed:.4f} m/s")
 
     def _transition(self, phase: Phase, msg: str = "") -> None:
         self._phase = phase
@@ -168,7 +170,6 @@ class LeverDoorOpener(Node):
         try:
             ee_tf = self._tf.lookup_transform(self._ref_frame, self._ee_frame, Time(), timeout=Duration(seconds=0.05))
             ee = (ee_tf.transform.translation.x, ee_tf.transform.translation.y, ee_tf.transform.translation.z)
-            ee_time = Time.from_msg(ee_tf.header.stamp).nanoseconds * 1e-9
         except TransformException:
             if now - self._phase_start > 5.0 and self._phase != Phase.DRIVE_THROUGH:
                 self._abort("TF lookup timeout")
@@ -188,16 +189,6 @@ class LeverDoorOpener(Node):
         ee_along, ee_lateral = self._door_coords(ee[0], ee[1])
         lever_lateral = self._door_coords(self._lever_xyz[0], self._lever_xyz[1])[1]
         steer = max(-0.4, min(0.4, -2.5 * heading_error - 1.5 * base_lateral))
-
-        if self._last_ee_pos is None or ee_time > self._last_ee_time:
-            if self._last_ee_pos is not None:
-                self._ee_speed = math.dist(ee, self._last_ee_pos) / (ee_time - self._last_ee_time)
-            self._last_ee_pos, self._last_ee_time = ee, ee_time
-        speed = self._ee_speed
-
-        if self._phase == Phase.DESCEND_AND_PRESS and self._contact_force > 0.5 and self._contact_speed is None:
-            self._contact_speed = speed
-            self.get_logger().info(f"Contact detected at speed: {speed:.4f} m/s")
 
         if self._phase == Phase.APPROACH_ABOVE:
             if now - self._phase_start > 60.0:
@@ -319,6 +310,7 @@ class LeverDoorOpener(Node):
         msg.header.frame_id = self._ref_frame
         msg.twist.linear.x, msg.twist.linear.y, msg.twist.linear.z = vx, vy, vz
         self._servo_pub.publish(msg)
+        self._commanded_ee_speed = math.hypot(vx, vy, vz)
 
     def _send_base_vel(self, vx: float, vy: float = 0.0, wz: float = 0.0) -> None:
         msg = Twist()
