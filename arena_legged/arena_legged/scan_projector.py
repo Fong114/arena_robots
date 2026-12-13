@@ -212,8 +212,9 @@ def main(args: list[str] | None = None) -> None:
                 t = tf_sb.transform.translation
                 rot = _quat_to_mat(q.w, q.x, q.y, q.z)
                 trans = np.array([t.x, t.y, t.z], dtype=np.float64)
-            except tf2_ros.TransformException:
-                pass
+            except tf2_ros.TransformException as exc:
+                node.get_logger().warning(f"no {base_frame} <- {src_frame} transform, cloud dropped: {exc}", throttle_duration_sec=10.0)
+                return
         scan = buf.project(msg, base_height, sensor_to_base_rot=rot, sensor_to_base_trans=trans)
         if scan is not None:
             pub_scan.publish(scan)
@@ -224,4 +225,5 @@ def main(args: list[str] | None = None) -> None:
         rclpy.spin(node)
     finally:
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()

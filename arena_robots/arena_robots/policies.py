@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import functools
+import math
 import typing
 from collections.abc import Mapping
 from pathlib import Path
@@ -23,7 +25,7 @@ class PolicyAssemblySpec:
     contract_path: Path
     joint_scope: str
     initial_positions: dict[str, float]
-    drives: dict[str, dict[str, float]]
+    drives: dict[str, dict[str, float | str]]
     mobile: dict[str, typing.Any]
 
 
@@ -38,26 +40,43 @@ def deep_merge(base: Mapping[str, typing.Any], overlay_map: Mapping[str, typing.
     return out
 
 
+def _finite(raw: object, where: str) -> float:
+    if isinstance(raw, bool) or not isinstance(raw, int | float) or not math.isfinite(raw):
+        raise ValueError(f"{where} must be a finite number, got {raw!r}")
+    return float(raw)
+
+
+def policy_joints(raw: Mapping[str, typing.Any], where: str) -> tuple[str, dict[str, float]]:
+    """The joint scope and the initial position of each joint, in `joint_names` order, of one policy YAML mapping."""
+    joint_scope = raw["joint_scope"]
+    if joint_scope not in ("legs_only", "whole_body"):
+        raise ValueError(f"{where}: joint_scope must be legs_only or whole_body, got {joint_scope!r}")
+    names = raw["joint_names"]
+    if not isinstance(names, list | tuple) or not names or not all(isinstance(name, str) and name for name in names):
+        raise ValueError(f"{where}: joint_names must be a non-empty sequence of non-empty strings, got {names!r}")
+    if len(set(names)) != len(names):
+        raise ValueError(f"{where}: joint_names contains duplicates")
+    angles = raw["default_angles"]
+    if not isinstance(angles, list | tuple):
+        raise ValueError(f"{where}: default_angles must be a sequence, got {angles!r}")
+    if len(angles) != len(names):
+        raise ValueError(f"{where}: joint_names length ({len(names)}) != default_angles length ({len(angles)})")
+    return joint_scope, {name: _finite(angle, f"{where}: default_angles[{i}]") for i, (name, angle) in enumerate(zip(names, angles, strict=True))}
+
+
 def load_policy_assembly(path: Path) -> PolicyAssemblySpec:
     """Load one policy YAML file into a PolicyAssemblySpec."""
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: policy YAML must be a mapping")
-    joint_scope = str(raw["joint_scope"])
-    if joint_scope not in {"legs_only", "whole_body"}:
-        raise ValueError(f"{path}: invalid joint_scope {joint_scope!r}")
-    joint_names = [str(j) for j in raw["joint_names"]]
-    default_angles = [float(a) for a in raw["default_angles"]]
-    if len(joint_names) != len(default_angles):
-        raise ValueError(f"{path}: joint_names length ({len(joint_names)}) != default_angles length ({len(default_angles)})")
-    initial_positions = dict(zip(joint_names, default_angles, strict=True))
+    joint_scope, initial_positions = policy_joints(raw, str(path))
     assembly_raw = raw.get("assembly") or {}
     if not isinstance(assembly_raw, dict):
         raise ValueError(f"{path}: 'assembly' must be a mapping")
     drives_raw = assembly_raw.get("drives") or {}
     if not isinstance(drives_raw, dict):
         raise ValueError(f"{path}: 'assembly.drives' must be a mapping")
-    drives = {str(j): {str(k): float(v) for k, v in entry.items()} for j, entry in drives_raw.items()}
+    drives = {str(j): {str(k): str(v) if k == "command" else float(v) for k, v in entry.items()} for j, entry in drives_raw.items()}
     mobile_raw = assembly_raw.get("mobile") or {}
     if not isinstance(mobile_raw, dict):
         raise ValueError(f"{path}: 'assembly.mobile' must be a mapping")
@@ -76,7 +95,13 @@ def robot_policies(robot_dir: Path) -> dict[str, PolicyAssemblySpec]:
     policies_dir = robot_dir / POLICIES_SUBDIR
     if not policies_dir.is_dir():
         return {}
-    return {path.stem: load_policy_assembly(path) for path in sorted(policies_dir.glob("*.yaml"))}
+    return dict(_load_policies(tuple((path, path.stat().st_mtime_ns) for path in sorted(policies_dir.glob("*.yaml")))))
+
+
+@functools.lru_cache(maxsize=64)
+def _load_policies(files: tuple[tuple[Path, int], ...]) -> tuple[tuple[str, PolicyAssemblySpec], ...]:
+    """The parsed policy specs of the given files, memoized per path and modification time."""
+    return tuple((path.stem, load_policy_assembly(path)) for path, _ in files)
 
 
 def resolve_policy(robot_dir: Path, policy_name: str | None, *, default: str | None) -> PolicyAssemblySpec | None:
@@ -88,5 +113,5 @@ def resolve_policy(robot_dir: Path, policy_name: str | None, *, default: str | N
         return None
     target = default if policy_name is None else policy_name
     if target is None or target not in available:
-        raise ValueError(f"Unknown policy {target!r} for robot {robot_dir.name!r}; available: {sorted(available)}")
+        raise ValueError(f"Unknown policy {target!r} for robot {robot_dir.name!r}, available: {sorted(available)}")
     return available[target]

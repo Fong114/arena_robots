@@ -51,3 +51,29 @@ def test_resolve_weights_fetches_into_cache_and_rejects_tampered_bytes(tmp_path:
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_resolve_weights_fetches_only_its_entry_and_leaves_the_manifest_dir_alone(tmp_path: Path) -> None:
+    serve_dir = tmp_path / "srv"
+    serve_dir.mkdir()
+    payload = b"arena-legged-real-checkpoint-bytes"
+    (serve_dir / "ckpt.onnx").write_bytes(payload)
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(serve_dir))
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = server.server_address[1]
+        manifest_dir = tmp_path / "pkg"
+        manifest_dir.mkdir()
+        files = [
+            {"url": f"http://127.0.0.1:{port}/missing.onnx", "dest": "model/other/missing.onnx", "sha256": "1" * 64},
+            {"url": f"http://127.0.0.1:{port}/ckpt.onnx", "dest": "model/test/ckpt.onnx", "sha256": hashlib.sha256(payload).hexdigest()},
+        ]
+        (manifest_dir / "weights.yaml").write_text(yaml.safe_dump({"files": files}))
+        resolved = resolve_weights("model/test/ckpt.onnx", manifest_dir=manifest_dir, cache=tmp_path / "cache")
+        assert resolved.read_bytes() == payload
+        assert sorted(path.name for path in manifest_dir.rglob("*")) == ["weights.yaml"]
+    finally:
+        server.shutdown()
+        server.server_close()

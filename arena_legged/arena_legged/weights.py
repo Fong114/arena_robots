@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
+import yaml
 from arena_planners.weights import ChecksumError as _PlannersChecksumError
-from arena_planners.weights import Fetched, ManifestError, cache_root, fetch, read, sha256_file
+from arena_planners.weights import Fetched, ManifestError, cache_root, fetch, manifest_path, read, sha256_file
 
 
 class ChecksumError(_PlannersChecksumError, ValueError):
@@ -29,19 +31,21 @@ def ensure_weights(manifest_dir: Path | None = None, cache: Path | None = None) 
 
 
 def resolve_weights(key: str, manifest_dir: Path | None = None, cache: Path | None = None) -> Path:
-    """Fetch, SHA-256 verify, and return the cached blob Path inside cache_root() for key."""
+    """Fetch and SHA-256 verify the one entry `key`, and return its cached blob Path inside cache_root()."""
     base = manifest_dir or package_dir()
     entries = {entry.dest: entry for entry in read(base)}
     if key not in entries:
-        raise KeyError(f"Unknown weights key {key!r}; available: {sorted(entries)}")
+        raise KeyError(f"Unknown weights key {key!r}, available: {sorted(entries)}")
     entry = entries[key]
     target_cache = (cache_root() if cache is None else cache).resolve()
-    try:
-        list(fetch(base, cache=target_cache))
-    except _PlannersChecksumError as exc:
-        raise ChecksumError(str(exc)) from exc
-
-    resolved = (base / entry.dest).resolve()
+    (item,) = (item for item in yaml.safe_load(manifest_path(base).read_text())["files"] if item["dest"] == key)
+    with tempfile.TemporaryDirectory() as scratch:
+        manifest_path(Path(scratch)).write_text(yaml.safe_dump({"files": [item]}))
+        try:
+            list(fetch(Path(scratch), cache=target_cache))
+        except _PlannersChecksumError as exc:
+            raise ChecksumError(str(exc)) from exc
+        resolved = (Path(scratch) / entry.dest).resolve()
     if not resolved.is_relative_to(target_cache):
         raise ValueError(f"Resolved weights path {resolved} escapes cache root {target_cache}")
     actual = sha256_file(resolved)

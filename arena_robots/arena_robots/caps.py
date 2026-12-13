@@ -344,7 +344,7 @@ class FallLimits:
     @classmethod
     def from_dict(cls, d: object, path: str) -> FallLimits:
         if not isinstance(d, dict):
-            raise ValueError(f"{path}: 'fall' must be a mapping over {list(FALL_KEYS)}; got {d!r}")
+            raise ValueError(f"{path}: 'fall' must be a mapping over {list(FALL_KEYS)}, got {d!r}")
         unknown = set(d) - set(FALL_KEYS)
         if unknown:
             raise ValueError(f"{path}: fall: unknown keys {sorted(unknown)}, known: {list(FALL_KEYS)}")

@@ -6,8 +6,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from arena_legged.backends.unitree_rl_gym import UnitreeRlGymBackend
-from arena_legged.backends.unitree_rl_lab import UnitreeRlLabBackend
 from arena_legged.contract import PolicyContract
 from arena_legged.state import LeggedState
 
@@ -35,12 +33,24 @@ def create_backend(contract: PolicyContract, weights_path: Path) -> PolicyBacken
     factory = BACKEND_REGISTRY.get(contract.backend)
     if factory is None:
         registered = ", ".join(sorted(BACKEND_REGISTRY))
-        raise KeyError(f"Unknown policy backend {contract.backend!r}; registered: {registered}")
+        raise KeyError(f"Unknown policy backend {contract.backend!r}, registered: {registered}")
     return factory(contract, weights_path)
 
 
-register_backend("unitree_rl_gym", UnitreeRlGymBackend)
-register_backend("unitree_rl_lab", UnitreeRlLabBackend)
+def _unitree_rl_gym(contract: PolicyContract, weights_path: Path) -> PolicyBackend:
+    from arena_legged.backends.unitree_rl_gym import UnitreeRlGymBackend
+
+    return UnitreeRlGymBackend(contract, weights_path)
+
+
+def _unitree_rl_lab(contract: PolicyContract, weights_path: Path) -> PolicyBackend:
+    from arena_legged.backends.unitree_rl_lab import UnitreeRlLabBackend
+
+    return UnitreeRlLabBackend(contract, weights_path)
+
+
+register_backend("unitree_rl_gym", _unitree_rl_gym)
+register_backend("unitree_rl_lab", _unitree_rl_lab)
 
 __all__ = [
     "BACKEND_REGISTRY",

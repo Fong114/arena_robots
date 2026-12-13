@@ -8,6 +8,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from arena_legged.contract import PolicyContract
+
 
 @dataclass(frozen=True, slots=True)
 class LeggedState:
@@ -68,3 +70,25 @@ def extract_joint_vectors(state: LeggedState, joint_names: tuple[str, ...]) -> t
         q[i] = pos
         qd[i] = vel
     return q, qd
+
+
+def require_param_float(contract: PolicyContract, key: str) -> float:
+    """The finite number the contract's backend_params holds under ``key``."""
+    raw = contract.backend_params[key]
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        raise ValueError(f"backend_params[{key!r}] must be numeric, got {raw!r}")
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError(f"backend_params[{key!r}] must be finite, got {raw!r}")
+    return val
+
+
+def require_cmd_scale(contract: PolicyContract) -> np.ndarray:
+    """The contract's three finite backend_params cmd_scale factors."""
+    raw = contract.backend_params["cmd_scale"]
+    if not isinstance(raw, list | tuple) or len(raw) != 3:
+        raise ValueError(f"backend_params['cmd_scale'] must have 3 elements, got {raw!r}")
+    vals = [float(v) for v in raw]
+    if not all(math.isfinite(v) for v in vals):
+        raise ValueError(f"backend_params['cmd_scale'] must be finite, got {raw!r}")
+    return np.array(vals, dtype=np.float32)

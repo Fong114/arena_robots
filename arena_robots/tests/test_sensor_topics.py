@@ -176,7 +176,6 @@ class TestBridgeRows:
             assert (ros_type, gz_type) in BRIDGE_TYPES.values()
 
 
-# A 3D lidar whose planar scan the robot's bringup publishes from its cloud.
 _BRINGUP_SCAN = SensorSpec(name="lidar_scan", type="laserscan", topic="${namespace}/scan", frame="lidar", sensor="lidar", bringup=True)
 _CLOUD = SensorSpec(name="lidar_points", type="pointcloud", topic="${namespace}/lidar/points", frame="lidar", sensor="lidar")
 _IMU = SensorSpec(name="imu", type="imu", topic="${namespace}/imu/data", frame="imu_link", sensor="imu_sensor")

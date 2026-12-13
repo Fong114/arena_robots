@@ -540,7 +540,7 @@ assembly:                     # optional
   drives:                     # merged over the drives section of caps.yaml
     left_knee_joint: {kp: 150.0, kd: 4.0, armature: 0.01, frictionloss: 0.1}
   mobile:                     # merged over the mobile section of caps.yaml
-    velocity_limits: {angular: [-0.2, 0.2]}
+    limits: {velocity: {angular: [-0.2, 0.2]}}
 ```
 
 An instance resolves one variant: the `policy` of its setup entry, else the `policy` of

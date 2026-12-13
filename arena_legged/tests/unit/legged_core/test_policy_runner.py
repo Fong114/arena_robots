@@ -8,12 +8,11 @@ from types import MappingProxyType
 
 import numpy as np
 import pytest
-from arena_legged.contract import PolicyContract
+from arena_legged.contract import PolicyContract, validate_sim_tick
 from arena_legged.policy_runner import (
     PolicyStepEngine,
     build_deregister_payload,
     lockstep_channel_spec,
-    validate_sim_tick,
 )
 from arena_legged.state import LeggedState
 from geometry_msgs.msg import Twist

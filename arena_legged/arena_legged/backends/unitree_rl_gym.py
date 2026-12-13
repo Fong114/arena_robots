@@ -1,4 +1,4 @@
-"""Unitree rl_gym TorchScript locomotion backend (47-dim obs + backend-owned gait phase t0)."""
+"""Unitree rl_gym TorchScript locomotion backend (proprioceptive obs + backend-owned gait phase t0)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import numpy as np
 import torch
 
 from arena_legged.contract import PolicyContract
-from arena_legged.state import LeggedState, extract_joint_vectors, projected_gravity, require_finite_vector
+from arena_legged.state import LeggedState, extract_joint_vectors, projected_gravity, require_cmd_scale, require_finite_vector, require_param_float
 
 
 class _TorchLstmRunner:
@@ -33,38 +33,18 @@ class _TorchLstmRunner:
             return np.asarray(self._module(tensor).squeeze(0).cpu().numpy(), dtype=np.float32).reshape(-1)
 
 
-def _require_param_float(contract: PolicyContract, key: str) -> float:
-    raw = contract.backend_params[key]
-    if isinstance(raw, bool) or not isinstance(raw, int | float):
-        raise ValueError(f"backend_params[{key!r}] must be numeric, got {raw!r}")
-    val = float(raw)
-    if not math.isfinite(val):
-        raise ValueError(f"backend_params[{key!r}] must be finite, got {raw!r}")
-    return val
-
-
-def _require_cmd_scale(contract: PolicyContract) -> np.ndarray:
-    raw = contract.backend_params["cmd_scale"]
-    if not isinstance(raw, list | tuple) or len(raw) != 3:
-        raise ValueError(f"backend_params['cmd_scale'] must have 3 elements, got {raw!r}")
-    vals = [float(v) for v in raw]
-    if not all(math.isfinite(v) for v in vals):
-        raise ValueError(f"backend_params['cmd_scale'] must be finite, got {raw!r}")
-    return np.array(vals, dtype=np.float32)
-
-
 class UnitreeRlGymBackend:
     """12-DOF unitree_rl_gym TorchScript backend owning phase origin t0 and LSTM state."""
 
     def __init__(self, contract: PolicyContract, weights_path: Path) -> None:
         self.contract = contract
-        self._gait_period_s = _require_param_float(contract, "gait_period_s")
+        self._gait_period_s = require_param_float(contract, "gait_period_s")
         if self._gait_period_s <= 0.0:
             raise ValueError(f"backend_params['gait_period_s'] must be > 0, got {self._gait_period_s}")
-        self._ang_vel_scale = _require_param_float(contract, "ang_vel_scale")
-        self._dof_pos_scale = _require_param_float(contract, "dof_pos_scale")
-        self._dof_vel_scale = _require_param_float(contract, "dof_vel_scale")
-        self._cmd_scale = _require_cmd_scale(contract)
+        self._ang_vel_scale = require_param_float(contract, "ang_vel_scale")
+        self._dof_pos_scale = require_param_float(contract, "dof_pos_scale")
+        self._dof_vel_scale = require_param_float(contract, "dof_vel_scale")
+        self._cmd_scale = require_cmd_scale(contract)
         self._default_angles = np.array(contract.default_angles, dtype=np.float32)
         self._runner = _TorchLstmRunner(weights_path)
         self._runner(np.zeros(9 + 3 * len(contract.joint_names) + 2, dtype=np.float32))
@@ -79,7 +59,7 @@ class UnitreeRlGymBackend:
         self._runner.reset_memory()
 
     def build_observation(self, state: LeggedState) -> np.ndarray:
-        """Construct the 47-dim float32 unitree_rl_gym observation vector without mutating state."""
+        """Construct the float32 unitree_rl_gym observation vector without mutating state."""
         t0_s = state.sim_time_s if self._t0_s is None else self._t0_s
         return self._build_observation(state, t0_s)
 

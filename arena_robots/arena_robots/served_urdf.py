@@ -294,7 +294,7 @@ def _xacro_value(value: object) -> str:
 
 
 def _process_xacro(path: str | Path, mappings: Mapping[str, str]) -> str:
-    """Render a xacro file to URDF text; ``xacro`` ships no type information, so this is the one boundary."""
+    """Render a xacro file to URDF text."""
     import xacro
 
     return xacro.process_file(str(path), mappings=dict(mappings)).toxml()  # pyright: ignore[reportAttributeAccessIssue]

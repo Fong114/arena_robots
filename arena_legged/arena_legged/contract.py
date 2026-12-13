@@ -11,10 +11,10 @@ from types import MappingProxyType
 from typing import Literal, cast
 
 import yaml
+from arena_robots.policies import policy_joints
 
 JointScope = Literal["legs_only", "whole_body"]
 
-_VALID_SCOPES = frozenset({"legs_only", "whole_body"})
 _REQUIRED_KEYS = frozenset(
     {
         "backend",
@@ -82,8 +82,6 @@ def load_policy_contract(path: Path) -> PolicyContract:
     unknown = keys - _REQUIRED_KEYS - _OPTIONAL_KEYS
     if unknown:
         raise ValueError(f"PolicyContract {path} has unknown keys: {sorted(unknown)}")
-    if "assembly" in raw and not isinstance(raw["assembly"], dict):
-        raise ValueError(f"PolicyContract {path} 'assembly' must be a mapping")
 
     backend = _require_non_empty_str(raw["backend"], "backend")
     weights = _require_non_empty_str(raw["weights"], "weights")
@@ -91,21 +89,10 @@ def load_policy_contract(path: Path) -> PolicyContract:
     if control_dt_s <= 0.0:
         raise ValueError(f"PolicyContract 'control_dt_s' must be > 0, got {control_dt_s}")
 
-    scope_raw = _require_non_empty_str(raw["joint_scope"], "joint_scope")
-    if scope_raw not in _VALID_SCOPES:
-        raise ValueError(f"PolicyContract 'joint_scope' must be one of {sorted(_VALID_SCOPES)}, got {scope_raw!r}")
-    joint_scope = cast(JointScope, scope_raw)
-
-    joint_names = _require_str_tuple(raw["joint_names"], "joint_names")
-    if len(set(joint_names)) != len(joint_names):
-        raise ValueError(f"PolicyContract {path} contains duplicate joint names")
-
-    angles_raw = raw["default_angles"]
-    if not isinstance(angles_raw, list | tuple):
-        raise ValueError("PolicyContract 'default_angles' must be a sequence")
-    default_angles = tuple(_require_finite_float(v, f"default_angles[{i}]") for i, v in enumerate(angles_raw))
-    if len(default_angles) != len(joint_names):
-        raise ValueError(f"PolicyContract 'default_angles' length ({len(default_angles)}) != 'joint_names' length ({len(joint_names)})")
+    scope, initial_positions = policy_joints(raw, f"PolicyContract {path}")
+    joint_scope = cast(JointScope, scope)
+    joint_names = tuple(initial_positions)
+    default_angles = tuple(initial_positions.values())
 
     action_scale = _require_finite_float(raw["action_scale"], "action_scale")
     imu_frames = _require_str_tuple(raw["imu_frames"], "imu_frames")

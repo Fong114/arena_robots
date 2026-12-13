@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from arena_legged.params import PolicyRunnerParams
-from arena_legged.policy_runner import validate_sim_tick
+from arena_legged.contract import validate_sim_tick
 
 CONTROL_DT_S = 0.02
 

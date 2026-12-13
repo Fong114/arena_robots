@@ -20,7 +20,7 @@ decides what a placement's sensor declarations *say*, not how they get instantia
         # (currently only type: contact). Omit it when the component's own xacro
         # already emits the <sensor>.
         # OPTIONAL bringup: true for an output the robot's bringup publishes from the
-        # sensor's other outputs (SensorSpec.bringup); simulators skip it.
+        # sensor's other outputs (SensorSpec.bringup), simulators skip it.
         # one entry per gz output the component contributes (a component is a
         # LIST of outputs, e.g. gpu_lidar -> laserscan + pointcloud)
     ros2_control:      # OPTIONAL (arm components only); absent -> []

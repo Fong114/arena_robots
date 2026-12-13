@@ -20,6 +20,7 @@ from arena_legged.weights import resolve_weights
 
 LOCKSTEP_CHANNEL_NAME = "legged_action"
 LOCKSTEP_MSG_TYPE = "sensor_msgs/msg/JointState"
+_REGISTER_SERVICE = "/arena/sim_lifecycle/lockstep/register"
 STAMP_TOLERANCE_S = 1e-6
 """Clock resolution between /clock and sensor stamps of the same instant."""
 SENSOR_WAIT_REPORT_S = 10.0
@@ -122,9 +123,10 @@ class PolicyStepEngine:
         return (vx, vy, wz)
 
     def on_reset_start(self, sim_time_sec: float) -> None:
-        """Suspend publishing, reset the backend, and ignore every sample stamped before the reset began."""
+        """Suspend publishing, reset the backend, drop the last velocity command, and ignore every sample stamped before the reset began."""
         self.resetting = True
         self.min_valid_stamp_sec = sim_time_sec
+        self._cmd_vel = Twist()
         self._last_stepped_key = None
         self._last_stepped_t = None
         self.backend.reset()
@@ -231,17 +233,18 @@ class PolicyStepEngine:
         del self._imus[key]
 
         t_sec = stamp_sec(key)
-        if self.min_valid_stamp_sec is not None and t_sec < self.min_valid_stamp_sec - STAMP_TOLERANCE_S:
-            return None
-
         if self._last_stepped_t is not None and t_sec < self._last_stepped_t - 1e-9:
-            _logger.warning("Backward sim_time jump %.6f s -> %.6f s; resetting backend and re-anchoring", self._last_stepped_t, t_sec)
+            _logger.warning("Backward sim_time jump %.6f s -> %.6f s, resetting backend and re-anchoring", self._last_stepped_t, t_sec)
             self.backend.reset()
             self._cmd_vel = Twist()
             self._last_stepped_key = None
             self._last_stepped_t = None
+            self.min_valid_stamp_sec = None
             self._joint_states.clear()
             self._imus.clear()
+
+        if self.min_valid_stamp_sec is not None and t_sec < self.min_valid_stamp_sec - STAMP_TOLERANCE_S:
+            return None
 
         if self._last_stepped_key is not None and key <= self._last_stepped_key:
             return None
@@ -307,7 +310,6 @@ def main(args: list[str] | None = None) -> None:
     """Run the ROS 2 policy_runner lifecycle, lockstep registration, and missed_deadlines publisher."""
     import rclpy
     from arena_rclpy_mixins.params import declare
-    from arena_runtime.lockstep import LOCKSTEP_REGISTER_SERVICE
     from arena_runtime_msgs.msg import LockstepChannel, LockstepRegistration
     from arena_runtime_msgs.srv import LockstepRegister
     from rclpy.clock import Clock
@@ -361,7 +363,7 @@ def main(args: list[str] | None = None) -> None:
     re_topic = reset_end_topic or (f"{env_ns}/reset_end" if env_ns else "/reset_end")
 
     spec = lockstep_channel_spec(ns, contract.control_dt_s)
-    reg_client = node.create_client(LockstepRegister, LOCKSTEP_REGISTER_SERVICE)
+    reg_client = node.create_client(LockstepRegister, _REGISTER_SERVICE)
     reg_state = {"done": False, "in_flight": False, "faulted": False}
 
     def _deregister_lockstep() -> None:

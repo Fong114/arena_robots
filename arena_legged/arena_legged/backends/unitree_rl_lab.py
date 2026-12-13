@@ -1,8 +1,7 @@
-"""Unitree rl_lab v0 ONNX Runtime backend (per-term 5-frame history, oldest first)."""
+"""Unitree rl_lab ONNX Runtime backend (per-term stacked history, oldest first)."""
 
 from __future__ import annotations
 
-import math
 from collections import deque
 from pathlib import Path
 
@@ -10,27 +9,7 @@ import numpy as np
 import onnxruntime as ort
 
 from arena_legged.contract import PolicyContract
-from arena_legged.state import LeggedState, extract_joint_vectors, projected_gravity, require_finite_vector
-
-
-def _require_param_float(contract: PolicyContract, key: str) -> float:
-    raw = contract.backend_params[key]
-    if isinstance(raw, bool) or not isinstance(raw, int | float):
-        raise ValueError(f"backend_params[{key!r}] must be numeric, got {raw!r}")
-    val = float(raw)
-    if not math.isfinite(val):
-        raise ValueError(f"backend_params[{key!r}] must be finite, got {raw!r}")
-    return val
-
-
-def _require_cmd_scale(contract: PolicyContract) -> np.ndarray:
-    raw = contract.backend_params["cmd_scale"]
-    if not isinstance(raw, list | tuple) or len(raw) != 3:
-        raise ValueError(f"backend_params['cmd_scale'] must have 3 elements, got {raw!r}")
-    vals = [float(v) for v in raw]
-    if not all(math.isfinite(v) for v in vals):
-        raise ValueError(f"backend_params['cmd_scale'] must be finite, got {raw!r}")
-    return np.array(vals, dtype=np.float32)
+from arena_legged.state import LeggedState, extract_joint_vectors, projected_gravity, require_cmd_scale, require_finite_vector, require_param_float
 
 
 def _require_history_length(contract: PolicyContract) -> int:
@@ -41,15 +20,15 @@ def _require_history_length(contract: PolicyContract) -> int:
 
 
 class UnitreeRlLabBackend:
-    """29-DOF whole-body unitree_rl_lab v0 ONNX backend with per-term stacked history."""
+    """Whole-body unitree_rl_lab ONNX backend with per-term stacked history."""
 
     def __init__(self, contract: PolicyContract, weights_path: Path) -> None:
         self.contract = contract
         self._history_length = _require_history_length(contract)
-        self._ang_vel_scale = _require_param_float(contract, "ang_vel_scale")
-        self._dof_pos_scale = _require_param_float(contract, "dof_pos_scale")
-        self._dof_vel_scale = _require_param_float(contract, "dof_vel_scale")
-        self._cmd_scale = _require_cmd_scale(contract)
+        self._ang_vel_scale = require_param_float(contract, "ang_vel_scale")
+        self._dof_pos_scale = require_param_float(contract, "dof_pos_scale")
+        self._dof_vel_scale = require_param_float(contract, "dof_vel_scale")
+        self._cmd_scale = require_cmd_scale(contract)
         self._default_angles = np.array(contract.default_angles, dtype=np.float32)
 
         n_joints = len(contract.joint_names)
@@ -119,7 +98,7 @@ class UnitreeRlLabBackend:
         return obs
 
     def build_observation(self, state: LeggedState) -> np.ndarray:
-        """Preview the (1, 480) per-term stacked observation tensor without mutating ring buffers."""
+        """Preview the per-term stacked observation tensor without mutating ring buffers."""
         return self._stack_terms(self._term_vectors(state), commit=False)
 
     def step(self, state: LeggedState) -> dict[str, float]:
