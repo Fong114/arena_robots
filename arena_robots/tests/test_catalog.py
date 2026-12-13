@@ -566,6 +566,14 @@ class TestRenderEffectiveControl:
 
         assert merged["arm_controller"]["ros__parameters"]["joints"] == ["arm_shoulder_pan_joint", "arm_shoulder_lift_joint"]
 
+    @pytest.mark.parametrize(("caps", "allowed"), [({}, False), ({"moveit.servo.enabled": True}, True)])
+    def test_ur_trajectories_end_moving_only_under_the_servo(self, caps: dict[str, object], allowed: bool):
+        resolved = ResolvedAssembly(placements=[Placement(type="arm", variant="ur5e", mount=_mount("arm", ["arm"]), caps=caps)])
+
+        merged, _ = render_effective_control(resolved, RBVOGUI_BASE_CONTROL, Catalog())
+
+        assert merged["arm_controller"]["ros__parameters"]["allow_nonzero_velocity_at_trajectory_end"] is allowed
+
 
 def _contact_component(sensor: str | None) -> dict:
     entry: dict[str, object] = {

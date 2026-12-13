@@ -497,7 +497,8 @@ def render_effective_control(resolved: ResolvedAssembly, base_control: dict, cat
     ``controller_manager.ros__parameters.<controller>: {type: ...}`` entry plus one
     top-level ``<controller>: {ros__parameters: ...}`` section per placement that
     declares a ``control`` block. Returns ``(merged, extra_controller_names)``; ``base_control``
-    is not mutated. Same templating context as :func:`render_effective_sensors`."""
+    is not mutated. Same templating context as :func:`render_effective_sensors` plus the
+    placement's cap overrides by path (``${moveit.servo.enabled:-false}``)."""
     merged = copy.deepcopy(base_control)
     cm_params = merged.setdefault('controller_manager', {}).setdefault('ros__parameters', {})
     extra_controllers: list[str] = []
@@ -510,6 +511,7 @@ def render_effective_control(resolved: ResolvedAssembly, base_control: dict, cat
             'variant': placement.variant,
             'prefix': prefix,
             **placement.params,
+            **placement.caps,
             **placement.overrides,
         }
         rendered = YAMLReplacer(context).replace(copy.deepcopy(component.control))
