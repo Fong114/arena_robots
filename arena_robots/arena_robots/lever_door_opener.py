@@ -204,7 +204,7 @@ class LeverDoorOpener(Node):
                     self._arm_approach_start = now
                 target = (self._lever_xyz[0], self._lever_xyz[1], self._lever_xyz[2] + self._approach_clearance)
                 dist = self._move_towards(target, ee, speed=min(0.15, 2.0 * math.dist(target, ee)))
-                if dist < 0.035 or (now - self._arm_approach_start > 4.0 and dist < 0.06):
+                if dist < 0.035:
                     self._stop_all()
                     self._transition(Phase.DESCEND_AND_PRESS, f"Above lever (dist={dist:.3f}m). Descending...")
                 elif now - self._arm_approach_start > 10.0:
