@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from arena_robots.legged_bringup import legged_bringup_description
+from arena_legged.bringup import legged_bringup_description
 from launch import LaunchDescription
 
 

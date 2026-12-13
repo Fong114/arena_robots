@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from arena_robots import served_urdf
-from arena_robots.legged_bringup import legged_bringup_description
+from arena_legged.bringup import legged_bringup_description, policy_command_limits, scan_projector_parameters
 from arena_robots.Robot import RobotIdentifier
 from launch import LaunchContext
 from launch.actions import IncludeLaunchDescription
@@ -94,3 +94,19 @@ def test_bringup_launches_the_sidecar_for_a_fifty_hertz_simulator(robot: str) ->
 @pytest.mark.parametrize("sim_tick_s", ["0.002", "0.01"])
 def test_bringup_launches_the_sidecar_when_the_policy_tick_spans_whole_simulator_steps(robot: str, sim_tick_s: str) -> None:
     assert "policy_runner" in _executables(_launch_robot(robot, "", sim_tick_s))
+
+
+@pytest.mark.parametrize(("robot", "standing_height"), [("g1", 0.784), ("h1", 1.0262), ("h1_2", 1.0151)])
+def test_scan_projector_levels_from_the_instance_odom_frame_at_the_robot_standing_height(robot: str, standing_height: float) -> None:
+    params = scan_projector_parameters(robot, base_frame="env_0/r/pelvis", odom_frame="env_0/r/odom", use_sim_time=True)
+    assert params["odom_frame"] == "env_0/r/odom"
+    assert params["default_base_height"] == pytest.approx(standing_height)
+
+
+@pytest.mark.parametrize(
+    ("robot", "policy", "limits"),
+    [("g1", "", [-0.5, 0.5, -0.3, 0.3, -0.5, 0.5]), ("g1", "rl_lab_v0", [-0.5, 0.5, -0.3, 0.3, -0.2, 0.2]), ("h1", "rl_gym", [-0.5, 0.5, -0.5, 0.5, -0.5, 0.5])],
+)
+def test_the_policy_runner_clips_the_command_to_the_variant_velocity_limits(robot: str, policy: str, limits: list[float]) -> None:
+    pytest.importorskip("xacro", reason="xacro CLI required to render URDF")
+    assert policy_command_limits(robot, policy) == pytest.approx(limits)
