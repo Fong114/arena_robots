@@ -90,7 +90,7 @@ variant of the `arm` section.
 
 A robot has exactly one mobile base by construction. All robot-physical
 primitives of `mobile` live at its top level; adapter sub-blocks are reserved for
-adapter-specific wiring only. `actions` is a top-level field. `laser` and `radius` are not authored, `is_holonomic` only for a base without a drive controller or CHAMP gait to derive it from, and `footprint` only where the URDF collision is smaller than the robot, see "Where each value is authored". The
+adapter-specific wiring only. `actions` is a top-level field. `laser` and `radius` are not authored, `is_holonomic` only for a base without a drive controller, CHAMP gait or walking policy to derive it from, and `footprint` only where the URDF collision is smaller than the robot, see "Where each value is authored". The
 optional `nav2:` sub-block carries nav2-only wiring such as
 `global_observation` and `local_observation` (the cloud sources' `min_obstacle_height` and `max_obstacle_height`, 0.1 and 0.8 m by default). `local_observation.include` lists the sensor names whose multi-ring lidar and depth camera sources the local voxel layer takes, all of them when absent, and leaves the planar lidars of the 2D obstacle layer untouched. The global planner's settings come from the selected
 planner config. `arm`, `lift` and `gripper` are always a dict of named instances: single-arm robots use a dict with one entry (by convention named `arm`), dual-arm uses two (e.g. `left`, `right`), with no single-instance shorthand.
@@ -360,8 +360,8 @@ A value is written once, by its owner. The URDF (after `urdf_patches.yaml`) is t
 | Power model wheels (`wheel_radius_m`, `num_wheels`) | the drive geometry and the drive controller's wheel joint count | `RobotView.power_profile`, the `power` section keeps the electrical and loss terms |
 | CHAMP gait speeds | `mobile.limits` velocity bounds, the rest of the gait in `champ/gait.yaml` | the CHAMP bringup's `gait_config`, written per instance by `champ.served_champ_files` |
 | CHAMP joint and link maps | the URDF: the four leg chains below the base frame, classified by their hip joint origins | the CHAMP bringup's `joints_map` and `links_map`, written per instance by `champ.served_champ_files` |
-| Footprint and radius (`mobile.footprint`, `mobile.radius`) | the URDF collision geometry | the convex ground outline of the base (`body.outline`) and the circumradius of the effective footprint, provenance `urdf`, overridable per instance, never authored in the `mobile` section (`footprint_padding` stays authored) |
-| Holonomy (`mobile.is_holonomic`) | the drive controller of `control.yaml` and `champ/gait.yaml`, the `mobile` section for a base with neither | true for a mecanum, swerve or omni drive controller or a CHAMP gait, false for diff drive or a base with `drive: false`, provenance `derived`, overridable per instance |
+| Footprint and radius (`mobile.footprint`, `mobile.radius`) | the URDF collision geometry | the convex ground outline of the base (`body.outline`), of every link at the standing pose of the walking policy for a robot with one, and the circumradius of the effective footprint, provenance `urdf`, overridable per instance, never authored in the `mobile` section (`footprint_padding` stays authored) |
+| Holonomy (`mobile.is_holonomic`) | the drive controller of `control.yaml`, `champ/gait.yaml` and the walking policy, the `mobile` section for a base with none of them | true for a mecanum, swerve or omni drive controller, a CHAMP gait or a walking policy, false for diff drive or a base with `drive: false`, provenance `derived`, overridable per instance |
 | Lift range (`lift.<name>.limits`), gripper effort (`gripper.<name>.max_effort`) | the lift or gripper joint's URDF `<limit>` | the direct adapters, authored only where a deliberate value differs from the URDF |
 | Lidar geometry (`mobile.laser`) | the lidar component's xacro arguments (a bracket on the part) or the URDF | read from the scan sensor of the rendered URDF on the primary lidar (the first `laserscan` sensor), never authored in the `mobile` section |
 | Arm chain links, chain joints and poses (`arm.<mount>.tip_link`, `chain`, `named_poses`, and `base_link` where the SRDF chain starts at the mount) | the SRDF group of the arm's `moveit.planning_group`: its `<chain>` links, its `group_state`s, and the non-fixed URDF joints between those links, provenance `derived`, `base_link`, other poses (`wave_*`) and the workspace stay authored | the arm adapters and task handlers, overridable per instance |
@@ -443,6 +443,12 @@ axle) come from the URDF at spawn.
 Every simulator spawns a joint at the `initial_value` of its ros2_control
 position state interface, so a legged robot's `urdf/base_hw/<name>.ros2_control.urdf`
 carries its standing pose there (see [`go1`](go1/urdf/base_hw/go1.ros2_control.urdf)).
+
+The Unitree humanoids [`g1`](g1/README.md), [`h1`](h1/README.md) and [`h1_2`](h1_2/README.md)
+walk under arena_legged policies. Their `config/policies/` declare `rl_gym`, the `policy`
+of their `assembly.yaml`, and `g1` also declares `rl_lab_v0`, which an instance selects as
+`robot:=g1[policy=rl_lab_v0]`. Their bringups start arena_legged's `scan_projector` and,
+unless `run_policy` is false, its `policy_runner` on the resolved variant.
 
 ### Gazebo bridge rows
 
@@ -560,7 +566,7 @@ for a `whole_body` policy. `RobotCaps.snapshot()` records the variant under `req
 | `urdf/<name>.urdf.xacro` | robot description; mesh refs use `package://arena_robots/robots/<name>/meshes/…` or a fixed upstream package (`package://jackal_description/…`) |
 | `meshes/` | STL/DAE/OBJ files, normally a git submodule under `github.com/arena-robots/<name>` (opt-in via `arena feature robots add <name>`) |
 | `launch/` | robot-specific launch files (e.g. nav2 overrides) |
-| `launch/bringup.launch.py` | per-robot sidecar (a legged robot's gait controller, `cmd_vel` to joint trajectories), included by `RobotManager` once per spawn inside the robot namespace in every simulator, gated only on the file existing, with launch arguments `base_frame`, `use_sim_time` and the required `urdf_path`, the served URDF of the instance (the CHAMP bringups of `a1` and `go1` read their robot description from it and also require `joints_map`, `links_map` and `gait_config`) |
+| `launch/bringup.launch.py` | per-robot sidecar (a legged robot's gait controller, `cmd_vel` to joint trajectories), included by `RobotManager` once per spawn inside the robot namespace in every simulator, gated only on the file existing, with launch arguments `base_frame`, `use_sim_time` and the required `urdf_path`, the served URDF of the instance (the CHAMP bringups of `a1` and `go1` read their robot description from it and also require `joints_map`, `links_map` and `gait_config`), and for an instance with a policy variant also `odom_frame` (the instance's odometry frame, which the scan projector levels against at the `model_params.yaml` `z_offset` until it resolves), `policy` (the assembly default when empty), `contract_path`, `sim_tick_s` (the simulator exchange step the variant's `control_dt_s` must be a whole multiple of) and `run_policy` (false where the simulator drives the base and not the legs). The Unitree humanoids' files are wrappers that only name their robot for the shared `arena_legged.bringup.legged_bringup_description(robot)` |
 | `README.md` | free-form robot docs (upstream references, env vars, etc.) |
 
 ## Meshes

@@ -402,6 +402,14 @@ def _clamp_to_limits(data: dict[str, typing.Any], notes: list[str]) -> None:
         if (lo, hi) != (have.min, have.max):
             notes.append(f"velocity_limits.{axis} [{have.min}, {have.max}] exceeds limits.velocity.{axis} [{bound.min}, {bound.max}], clamped to [{lo}, {hi}]")
         planner[axis] = {'min': lo, 'max': hi} if isinstance(planner[axis], dict) else [lo, hi]
+    velocity = {axis: Range.from_value(bound_raw, f'limits.velocity.{axis}') for axis, bound_raw in (limits.get('velocity') or {}).items()}
+    actions = data.get('actions')
+    for action in (actions.get('discrete') or []) if isinstance(actions, dict) else []:
+        for axis, bound in velocity.items():
+            if axis in action and not bound.min <= float(action[axis]) <= bound.max:
+                clamped = min(max(float(action[axis]), bound.min), bound.max)
+                notes.append(f"actions.discrete {action.get('name')}.{axis} {action[axis]} exceeds limits.velocity.{axis} [{bound.min}, {bound.max}], clamped to {clamped}")
+                action[axis] = clamped
     planner = data.get('acceleration_limits')
     for axis, bound_raw in (limits.get('acceleration') or {}).items():
         if not isinstance(planner, dict) or axis not in planner:
@@ -1362,10 +1370,10 @@ class RobotCaps:
         return copy.deepcopy(block)
 
     def holonomic(self) -> bool | None:
-        """Whether the base drives sideways: a mecanum, swerve or omni drive controller or a CHAMP gait, False for a base that does not drive, None without a control config or gait."""
+        """Whether the base drives sideways: a mecanum, swerve or omni drive controller, a CHAMP gait or a walking policy, False for a base that does not drive, None without a control config, gait or policy."""
         if self.view is None:
             return None
-        if (self.robot_dir / 'champ' / 'gait.yaml').is_file():
+        if (self.robot_dir / 'champ' / 'gait.yaml').is_file() or self.policy_spec is not None:
             return True
         if not (self._section('mobile') or {}).get('drive', True):
             return False
@@ -1411,7 +1419,13 @@ class RobotCaps:
         key = 'derived:mobile'
         if key not in self._cached:
             out: dict[str, typing.Any] = {}
-            outline = self.body.outline if self.view is not None else None
+            spec = self.policy_spec
+            if spec is not None:
+                from arena_robots import urdf_facts
+
+                outline = urdf_facts.collision_outline(self.rendered_urdf(), self.body.base_frame, positions=spec.initial_positions)
+            else:
+                outline = self.body.outline if self.view is not None else None
             if outline:
                 footprint = [[round(x, 4), round(y, 4)] for x, y in outline]
                 out['footprint'] = footprint

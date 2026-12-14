@@ -1,0 +1,30 @@
+prefix: ""
+mounts:
+  mid360:
+    parent: lidar_link
+    xyz: [0, 0, 0]
+    rpy: [0, 0, 0]
+    accepts: [lidar]
+  head_d435:
+    parent: camera_link
+    xyz: [0, 0, 0]
+    rpy: [0, 0, 0]
+    accepts: [camera]
+  imu:
+    parent: imu_link
+    xyz: [0, 0, 0]
+    rpy: [0, 0, 0]
+    accepts: [imu]
+defaults:
+  lidar:
+    - variant: mid360
+      mount: mid360
+  camera:
+    - variant: d435_depth
+      mount: head_d435
+      params: {camera: head_camera}
+  imu:
+    - variant: arena_default
+      mount: imu
+      params: {frame: imu_sensor_link, update_rate: 100}
+policy: rl_gym
