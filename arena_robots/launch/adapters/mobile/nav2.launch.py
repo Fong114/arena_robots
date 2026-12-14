@@ -60,11 +60,16 @@ def generate_launch_description():
     def retrieve(key):
         return YAMLRetrieveSubstitution(interplanner_yaml, key)
 
+    nav2_params = YAMLMergeSubstitution(
+        YAMLFileSubstitution(nav2_cfg('nav2.yaml')),
+        YAMLDropSubstitution(overlay, 'substitutions'),
+    )
+
     substitutions = YAMLMergeSubstitution(
         YAMLFileSubstitution(nav2_cfg('defaults', 'model_params.yaml')),
         YAMLFileSubstitution(mobile_path),
         Nav2SubBlockYAML(mobile_path),
-        Nav2CollisionDerivedYAML(mobile_path),
+        Nav2CollisionDerivedYAML(mobile_path, sensors_json.substitution, nav2_params),
         Nav2KinematicsDerivedYAML(mobile_path),
         SensorsDerivedYAML(mobile_path, sensors_json.substitution, frame.substitution),
         YAMLFileSubstitution(nav2_cfg('defaults', 'controller_config.yaml')),
@@ -92,12 +97,7 @@ def generate_launch_description():
     )
 
     substituted_parameters = YAMLReplaceSubstitution(
-        obj=YAMLFileSubstitution(
-            YAMLMergeSubstitution(
-                YAMLFileSubstitution(nav2_cfg('nav2.yaml')),
-                YAMLDropSubstitution(overlay, 'substitutions'),
-            )
-        ),
+        obj=YAMLFileSubstitution(nav2_params),
         substitutions=YAMLFileSubstitution(substitutions),
     )
 
@@ -123,7 +123,7 @@ def generate_launch_description():
         allow_substs=True,
     )
 
-    full_lifecycle_nodes = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server', 'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor']
+    full_lifecycle_nodes = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server', 'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor', 'collision_detector']
 
     def launch_setup(context, *args, **kwargs):
         tgn = arena_env_node.substitution.perform(context)
@@ -186,6 +186,8 @@ def generate_launch_description():
                     output='screen',
                     parameters=[nav2_configured_params, {'cmd_vel_out_topic': 'cmd_vel_sink' if is_train_mode else 'cmd_vel_monitored'}],
                 ),
+                Node(package='nav2_collision_monitor', executable='collision_detector', name='collision_detector', output='screen', parameters=[nav2_configured_params]),
+                Node(package='arena_robots', executable='clearance_speed_relay', name='clearance_speed_relay', output='screen', parameters=[nav2_configured_params]),
             ]
             if not is_train_mode:
                 nav2_nodes.append(

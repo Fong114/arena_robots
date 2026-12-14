@@ -22,3 +22,8 @@ planner_plugins_dict:
 footprint: "[ [0.1, 0.1], [0.1, -0.1], [-0.1, -0.1], [-0.1, 0.1] ]"
 
 odom_frame: 'odom'
+
+clearance_zone:
+  type: "polygon"
+  points: "[ [0.35, 0.35], [0.35, -0.35], [-0.35, -0.35], [-0.35, 0.35] ]"
+clearance_speed_percentage: 100.0
