@@ -13,7 +13,7 @@ NAMESPACE = "/arena/env_0/arena_env_node/jackal"
 ENV_NODE = "/arena/env_0/arena_env_node"
 
 
-def _entities(mapping: str, scan_topic: str = f"{NAMESPACE}/lidar") -> tuple[list, object]:
+def _entities(mapping: str, scan_topic: str = f"{NAMESPACE}/lidar", *, planner_only: str = "true", train_mode: str = "true", params_overlay: str = "") -> tuple[list, object]:
     from arena_robots.bringup.mobile.nav2 import Nav2Bringup
     from arena_robots.Robot import RobotIdentifier
     from launch import LaunchContext
@@ -35,12 +35,12 @@ def _entities(mapping: str, scan_topic: str = f"{NAMESPACE}/lidar") -> tuple[lis
             "global_planner": "navfn",
             "local_planner": "dwb",
             "inter_planner": "empty",
-            "planner_only": "true",
-            "train_mode": "true",
+            "planner_only": planner_only,
+            "train_mode": train_mode,
             "arena_env_node": ENV_NODE,
             "env_namespace": "",
             "sensors_json": "[]",
-            "params_overlay": "",
+            "params_overlay": params_overlay,
             "agent": "",
             "mapping": mapping,
             "scan_topic": scan_topic,
@@ -174,3 +174,53 @@ def test_the_scan_topic_is_the_first_laserscan_with_its_namespace():
     ]
     assert scan_topic(sensors, NAMESPACE) == f"{NAMESPACE}/lidar"
     assert scan_topic(sensors[:1], NAMESPACE) == ""
+
+
+def _all_params(node: object, context: object, name: str) -> dict:
+    """The parameters `name` ends up with, later params files overriding earlier ones."""
+    from launch.substitutions import TextSubstitution
+    from launch_ros.actions import Node
+
+    assert isinstance(node, Node)
+    node._perform_substitutions(context)
+    cmd = ["".join(s.text for s in part) if all(isinstance(s, TextSubstitution) for s in part) else "" for part in node.cmd]
+    merged: dict = {}
+    for path in [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--params-file"]:
+        for root in yaml.safe_load(Path(path).read_text()).values():
+            merged.update(root.get("ros__parameters") or root.get(name, {}).get("ros__parameters", {}))
+    return merged
+
+
+def _collision_out(train_mode: str, params_overlay: str = "") -> str:
+    entities, context = _entities("static", planner_only="false", train_mode=train_mode, params_overlay=params_overlay)
+    return _all_params(_node(entities, "collision_monitor"), context, "collision_monitor")["cmd_vel_out_topic"]
+
+
+def test_collision_monitor_feeds_the_unstamper_outside_train_mode():
+    assert _collision_out("false") == "cmd_vel_monitored"
+
+
+def test_collision_monitor_output_goes_to_the_sink_in_train_mode():
+    assert _collision_out("true") == "cmd_vel_sink"
+
+
+def test_an_overlay_cannot_put_collision_monitor_on_the_public_cmd_vel(tmp_path):
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_text(yaml.safe_dump({"collision_monitor": {"ros__parameters": {"cmd_vel_out_topic": "cmd_vel"}}, "substitutions": {"cmd_vel_out_topic": "cmd_vel"}}))
+    assert _collision_out("false", str(overlay)) == "cmd_vel_monitored"
+
+
+def test_the_unstamper_follows_sim_time_from_monitored_to_the_public_cmd_vel():
+    from launch_ros.actions import Node
+
+    entities, context = _entities("static", planner_only="false", train_mode="false")
+    unstamper = _node(entities, "twist_unstamper")
+    assert _all_params(unstamper, context, "twist_unstamper")["use_sim_time"] is True
+    assert isinstance(unstamper, Node)
+    assert dict(unstamper.expanded_remapping_rules or []) == {"cmd_vel_in": "cmd_vel_monitored", "cmd_vel_out": "cmd_vel"}
+
+
+def test_train_mode_starts_no_unstamper():
+    entities, _ = _entities("static", planner_only="false", train_mode="true")
+    with pytest.raises(ValueError):
+        _node(entities, "twist_unstamper")

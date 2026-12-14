@@ -3,8 +3,6 @@ from __future__ import annotations
 import functools
 import json
 import os
-import socket
-import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, ClassVar
@@ -25,6 +23,7 @@ from arena_robots import urdf_facts
 from arena_robots.request import InstanceRequest
 from arena_robots.Sensor import SensorType
 from arena_robots.sensor_geometry import parse_sensor_geometry
+from arena_robots.served_urdf import content_addressed
 from arena_robots.task_kinds import TaskKind
 
 
@@ -77,14 +76,10 @@ class Bringup(ABC):
         return self.request.caps_of(self.robot)
 
     def _temp_yaml(self, stem: str, data: dict) -> str:
-        label = str(self.namespace).strip("/").replace("/", "_") or self.robot.name
-        path = os.path.join(tempfile.gettempdir(), f"{stem}_{socket.gethostname()}_{label}.yaml")
-        with open(path, "w", encoding="utf-8") as f:
-            yaml.safe_dump(data, f)
-        return path
+        return str(content_addressed(yaml.safe_dump(data).encode(), ".yaml", stem=f"{stem}_"))
 
     def planner_launch_arguments(self) -> dict[str, str]:
-        """`mobile_caps` (per-host, per-namespace temp file of the effective mobile cap with the laser block and wheelbase of the rendered URDF) and `sensors_json` (effective sensors with their geometry) for the nav2 launch files."""
+        """`mobile_caps` (content-addressed temp file of the effective mobile cap with the laser block and wheelbase of the rendered URDF) and `sensors_json` (effective sensors with their geometry) for the nav2 launch files."""
         laser = self.caps.laser_block()
         geometry = parse_sensor_geometry(self.caps.rendered_urdf())
         sensors = self.robot.effective_sensors(self.parts, frames=self.caps.frames or None)

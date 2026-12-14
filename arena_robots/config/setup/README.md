@@ -31,6 +31,7 @@ grammar, not a fixed field list:
   name: jackal_lead        # optional: instance name / namespace prefix (default: unset, see below)
   count: 3                 # optional: expand into N independent Configs (default: 1)
   pos: [1.0, 2.0, 0.0]     # optional: initial pose [x, y, yaw], consumed by Robot.parse (default: (0, 0, 0))
+  policy: rl_gym           # optional: walking policy variant, a file stem under robots/<robot>/config/policies/ (default: the policy of the robot's assembly.yaml)
   adapters:                # optional: cap -> adapter kind
     mobile: nav2
     arm: moveit
@@ -58,7 +59,7 @@ than one anonymous instance of the same robot exists, `<robot>_0`,
 `<robot>_1`, etc. (`<robot>` is the base robot of a preset). The shorthand string form (`- jackal`) always sets an
 explicit `name` equal to the robot name, so it is never anonymous.
 
-`robot`, `name`, `count`, `parts`, `frames`, `adapters`, `caps`, `extra` are reserved
+`robot`, `name`, `count`, `parts`, `frames`, `adapters`, `caps`, `extra`, `policy` are reserved
 field names and cannot be reused as morphology directive keys. A top-level
 `parts:` dict is rejected for the same reason: directives must be given as
 individual bare keys. Dotted keys are `<cap>.adapter: <kind>`, `frames.<mount>: <stem>`
@@ -69,6 +70,10 @@ validated against the registered adapter kinds per cap (`mobile`:
 [env/adapters](../../../../arena_runtime/arena_runtime/arena_runtime/env/adapters/README.md)).
 Morphology directives and `frames` are only valid for a robot whose
 `assembly.yaml` defines mounts. Both raise if the model has none.
+
+`policy` selects one of the robot's walking policy variants
+([robots/README.md](../../robots/README.md#configpoliciesvariantyaml-walking-policy-variants)).
+A name the robot does not declare raises.
 
 ### Cap overrides
 
@@ -130,7 +135,7 @@ rendered from the effective values.
 The robot-wide fact blocks of the effective caps are overridable the same way:
 `body.base_frame`, `body.cmd_vel_topic`, `body.odom_topic`, `power.power_system.<key>`,
 `acoustics.<key>` (`power.power_system.rolling_resistance_crr=0.05`) and
-`drives.<joint>.<kp|kd|effort|command>` (`go1[drives.*.kp=20,drives.*.kd=0.5]` servos every leg
+`drives.<joint>.<kp|kd|effort|command|armature|frictionloss>` (`go1[drives.*.kp=20,drives.*.kd=0.5]` servos every leg
 joint at RL policy gains, `drives.arm_2_joint.kp=*2` stiffens one servo). `kp` and `kd` reach MuJoCo
 and Isaac, which servo at physics rate, Gazebo runs its own position loop. `body.mass` is
 not overridable and raises: it is the summed inertial mass of the rendered URDF, after the

@@ -150,14 +150,234 @@ class TestGotoPoseHandlerNav2Execute:
         assert feedback.distance_remaining == pytest.approx(1.5)
         assert feedback.eta_seconds == pytest.approx(3.0)
 
-    def test_beat_is_registered_for_the_goal_and_released_after_it(self, goto_rig):
-        goto_rig.nav2()
+    def test_beat_is_registered_at_the_first_controller_output_of_an_executing_follow_path_and_released_after_the_goal(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
         goto_rig.serve(_handler())
-        goto_rig.result(goto_rig.send())
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 1, "beat registration")
+        nav2.holding = False
+        goto_rig.result(handle)
         until(lambda: len(goto_rig.registrations) == 2, "beat release")
         acquired, released = goto_rig.registrations
         assert [(channel.hard, channel.period_s) for channel in acquired] == [(True, pytest.approx(0.1))]
         assert released == []
+
+    def test_first_controller_output_of_an_executing_follow_path_beats_at_its_stamp(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        stamps = goto_rig.heartbeats()
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.controller_output(41.0)
+        goto_rig.follow_path(executing=True)
+        goto_rig.clock(1.0)
+        goto_rig.clock(2.0)
+        goto_rig.controller_output(42.0)
+        until(lambda: 42.0 in stamps, "heartbeat of the first controller output")
+        assert stamps == [42.0]
+        assert len(goto_rig.registrations) == 1
+        nav2.holding = False
+        goto_rig.result(handle)
+
+    def test_beat_stays_idle_while_nav2_plans_without_controller_output(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        nav2.holding = False
+        goto_rig.result(handle)
+        assert goto_rig.registrations == []
+
+    def test_controller_output_without_an_executing_follow_path_does_not_gate(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        stamps = goto_rig.heartbeats()
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.controller_output(7.0)
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output(8.0) or 8.0 in stamps, "heartbeat of the output after follow path executes")
+        assert set(stamps) == {8.0}
+        assert len(goto_rig.registrations) == 1
+        nav2.holding = False
+        goto_rig.result(handle)
+
+    def test_beat_is_released_when_follow_path_stops_executing_and_registered_again_at_the_next_output(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        stamps = goto_rig.heartbeats()
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 1, "beat registration")
+        goto_rig.follow_path(executing=False)
+        until(lambda: len(goto_rig.registrations) == 2, "beat release")
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output(9.0) or 9.0 in stamps, "heartbeat after registering again")
+        assert len(goto_rig.registrations) == 3
+        nav2.holding = False
+        goto_rig.result(handle)
+        until(lambda: len(goto_rig.registrations) == 4, "beat release after the goal")
+        assert [len(channels) for channels in goto_rig.registrations] == [1, 0, 1, 0]
+
+    def test_follow_path_ending_after_the_node_left_its_executor_releases_nothing(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        handler = goto_rig.serve(_handler())
+        goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 1, "beat registration")
+        goto_rig.node.executor = None
+        handler._idle()
+        assert len(goto_rig.registrations) == 1
+        nav2.holding = False
+
+    def test_follow_path_server_leaving_the_graph_mid_goal_releases_the_beat(self, goto_rig):
+        from action_msgs.msg import GoalStatus, GoalStatusArray
+        from rclpy.qos import qos_profile_action_status_default
+
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        status = goto_rig.peer.create_publisher(GoalStatusArray, f"{goto_rig.namespace}/follow_path/_action/status", qos_profile_action_status_default)
+        until(lambda: status.get_subscription_count() == 1, "follow_path status subscription")
+        status.publish(GoalStatusArray(status_list=[GoalStatus(status=GoalStatus.STATUS_EXECUTING)]))
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 1, "beat registration")
+        goto_rig.peer.destroy_publisher(status)
+        until(lambda: len(goto_rig.registrations) == 2, "beat release")
+        assert goto_rig.registrations[1] == []
+        nav2.holding = False
+        goto_rig.result(handle)
+
+    def _gating_at(self, goto_rig, seconds):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        stamps = goto_rig.heartbeats()
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output() or len(goto_rig.registrations) == 1, "beat registration")
+        goto_rig.clock(seconds)
+        goto_rig.controller_output()
+        until(lambda: seconds in stamps, f"heartbeat at {seconds}")
+        return nav2, handle, stamps
+
+    def test_controller_output_heard_before_its_tick_beats_at_the_controller_stamp(self, goto_rig):
+        nav2, handle, stamps = self._gating_at(goto_rig, 100.0)
+        goto_rig.clock(100.06)
+        goto_rig.controller_output(100.1)
+        until(lambda: max(stamps) > 100.0, "heartbeat of the next output")
+        assert max(stamps) == pytest.approx(100.1)
+        nav2.holding = False
+        goto_rig.result(handle)
+
+    def test_controller_output_heard_after_its_tick_beats_at_the_controller_stamp(self, goto_rig):
+        nav2, handle, stamps = self._gating_at(goto_rig, 100.0)
+        goto_rig.clock(100.2)
+        goto_rig.controller_output(100.1)
+        until(lambda: max(stamps) > 100.0, "heartbeat of the next output")
+        assert max(stamps) == pytest.approx(100.1)
+        nav2.holding = False
+        goto_rig.result(handle)
+
+
+class HeldBehavior:
+    """A behavior action server that executes its goal until released."""
+
+    def __init__(self, node, action_type, name):
+        from rclpy.action import ActionServer, CancelResponse
+
+        self._node = node
+        self._action_type = action_type
+        self.holding = True
+        self.goals = []
+        self._server = ActionServer(node, action_type, name, execute_callback=self._execute, cancel_callback=lambda _handle: CancelResponse.ACCEPT)
+
+    async def _execute(self, goal_handle):
+        from arena_robots.task_server_handlers import _executor_sleep
+
+        self.goals.append(goal_handle.request)
+        while self.holding:
+            await _executor_sleep(self._node, 0.02, wall=True)
+        goal_handle.succeed()
+        return self._action_type.Result()
+
+
+def _behavior_output(goto_rig, stamp):
+    from arena_rclpy_mixins.Time import Time
+    from geometry_msgs.msg import TwistStamped
+
+    pub = goto_rig.peer.create_publisher(TwistStamped, f"{goto_rig.namespace}/cmd_vel_smoothed", 10)
+    until(lambda: pub.get_subscription_count() == 1, "behavior output subscription")
+    msg = TwistStamped()
+    msg.header.stamp = Time.from_float(stamp).to_msg()
+    pub.publish(msg)
+    return pub
+
+
+class TestGotoPoseHandlerNav2Behaviors:
+    def test_recovery_behavior_gates_at_the_stamp_of_its_first_output_and_releases_when_it_ends(self, goto_rig):
+        from nav2_msgs.action import Spin
+        from rclpy.action import ActionClient
+
+        nav2 = goto_rig.nav2(hold=True)
+        spin = HeldBehavior(goto_rig.peer, Spin, f"{goto_rig.namespace}/spin")
+        goto_rig.serve(_handler())
+        stamps = goto_rig.heartbeats()
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        bt = ActionClient(goto_rig.peer, Spin, f"{goto_rig.namespace}/spin")
+        assert bt.wait_for_server(timeout_sec=15.0)
+        sent = bt.send_goal_async(Spin.Goal())
+        until(lambda: sent.done() and len(spin.goals) == 1, "spin goal executing")
+        _behavior_output(goto_rig, 31.5)
+        until(lambda: 31.5 in stamps, "heartbeat of the first spin output")
+        assert len(goto_rig.registrations) == 1
+        spin.holding = False
+        until(lambda: len(goto_rig.registrations) == 2, "beat release after the spin")
+        assert goto_rig.registrations[1] == []
+        nav2.holding = False
+        goto_rig.result(handle)
+        bt.destroy()
+
+    def test_behavior_output_without_an_executing_behavior_does_not_gate(self, goto_rig):
+        nav2 = goto_rig.nav2(hold=True)
+        goto_rig.serve(_handler())
+        stamps = goto_rig.heartbeats()
+        handle = goto_rig.send()
+        until(lambda: nav2.received == 1, "nav2 goal")
+        _behavior_output(goto_rig, 5.0)
+        goto_rig.follow_path(executing=True)
+        until(lambda: goto_rig.controller_output(6.0) or 6.0 in stamps, "heartbeat of a controller output")
+        assert set(stamps) == {6.0}
+        nav2.holding = False
+        goto_rig.result(handle)
+
+    def test_straight_move_beats_at_the_stamp_of_the_behavior_output(self, goto_rig):
+        from nav2_msgs.action import DriveOnHeading
+        from tf2_ros import Buffer
+
+        from arena_robots_msgs.action import GotoPose
+
+        drive = HeldBehavior(goto_rig.peer, DriveOnHeading, f"{goto_rig.namespace}/drive_on_heading")
+        goto_rig.nav2()
+        buffer = Buffer()
+        goto_rig.robot_at(buffer, 1.0)
+        goto_rig.serve(_handler(), tf_buffer=buffer)
+        stamps = goto_rig.heartbeats()
+        handle = goto_rig.send(1.5, pose_tolerance=0.05, yaw_tolerance=0.05)
+        until(lambda: len(drive.goals) == 1, "drive_on_heading goal")
+        _behavior_output(goto_rig, 12.25)
+        until(lambda: 12.25 in stamps, "heartbeat of the drive output")
+        assert stamps == [12.25]
+        drive.holding = False
+        wrapped = goto_rig.result(handle)
+        assert wrapped.result.status == GotoPose.Result.STATUS_SUCCEEDED
+        until(lambda: len(goto_rig.registrations) == 2, "beat release after the straight move")
 
 
 _XY = "goal_checker.xy_goal_tolerance"

@@ -35,9 +35,17 @@ class SensorSpec:
     frame: str = ''
     sensor: str | None = None
     """Name of the backing URDF <sensor> element, used for topic injection at load time."""
+    bringup: bool = False
+    """Published by the robot's bringup instead of a simulator, from the data of the URDF <sensor> that `sensor` names."""
 
 
 SensorTypeOrStr = SensorType | str
+
+
+def simulated(sensors: Sequence[SensorSpec]) -> list[SensorSpec]:
+    """The outputs a simulator publishes: every sensor output but those the robot's bringup publishes."""
+    return [spec for spec in sensors if not spec.bringup]
+
 
 _NAMESPACE_PLACEHOLDER = '${namespace}'
 
@@ -71,11 +79,12 @@ def _grouped_sensors(
 
     Returns `(sensor_name, sensor_type, anchor, outputs, derived)` per group, in sensors-list
     order. `outputs` is the group's declared `{spec type: relative topic}`, `derived` is
-    `output_topics(sensor_type, anchor, ...)`. Skips specs with `sensor=None` and groups with
-    no decidable anchor, printing the same stderr warnings topic_elements always has.
+    `output_topics(sensor_type, anchor, ...)`. Skips specs with `sensor=None`, the outputs the
+    bringup publishes, and groups with no decidable anchor, printing the same stderr warnings
+    topic_elements always has.
     """
     grouped: dict[str, dict[str, str]] = {}
-    for spec in sensors:
+    for spec in simulated(sensors):
         if spec.sensor is None:
             continue
         grouped.setdefault(spec.sensor, {})[str(spec.type)] = resolve_topic(spec)

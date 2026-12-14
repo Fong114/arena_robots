@@ -2,8 +2,8 @@
 
 acquire registers a hard channel for this robot, pulse republishes a coverage
 stamp, release deregisters. A wall-clock watchdog covers legitimately silent
-phases (MoveIt planning, nav2 recoveries) with keepalive stamps after `grace_s`
-that pace the sim at wall rate, `grace_s=None` lets silence hold the sim.
+phases (MoveIt planning) with keepalive stamps after `grace_s` that pace the
+sim at wall rate, `grace_s=None` lets silence hold the sim.
 """
 
 from __future__ import annotations

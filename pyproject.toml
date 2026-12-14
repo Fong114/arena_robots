@@ -1,0 +1,21 @@
+[project]
+name = "arena-robots-workspace"
+version = "0.0.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "arena-legged",
+    "arena-robots",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+arena-legged = { workspace = true }
+arena-robots = { workspace = true }
+
+[tool.uv.workspace]
+members = [
+    "arena_legged",
+    "arena_robots",
+]

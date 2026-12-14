@@ -40,6 +40,7 @@ from arena_robots.catalog import Catalog, _frame_stem, render_effective_control,
 from arena_robots.inline import APPEND_KEY, OFFSET_KEY, SCALE_KEY, WILDCARD, is_affine, is_append, is_delete
 
 if typing.TYPE_CHECKING:
+    from arena_robots.policies import PolicyAssemblySpec
     from arena_robots.Robot import RobotView
     from arena_robots.served_urdf import ServedURDF
     from arena_robots.urdf_facts import DriveGeometry, JointLimit
@@ -329,6 +330,30 @@ class PlanarSpec:
 
 
 LIMIT_SECTIONS = ('velocity', 'acceleration')
+FALL_KEYS = ('min_height', 'max_roll', 'max_pitch')
+
+
+@attrs.frozen
+class FallLimits:
+    """When a walking base has fallen: its base frame lower than `min_height` m above the floor, or rolled or pitched beyond `max_roll` or `max_pitch` rad."""
+
+    min_height: float
+    max_roll: float
+    max_pitch: float
+
+    @classmethod
+    def from_dict(cls, d: object, path: str) -> FallLimits:
+        if not isinstance(d, dict):
+            raise ValueError(f"{path}: 'fall' must be a mapping over {list(FALL_KEYS)}, got {d!r}")
+        unknown = set(d) - set(FALL_KEYS)
+        if unknown:
+            raise ValueError(f"{path}: fall: unknown keys {sorted(unknown)}, known: {list(FALL_KEYS)}")
+        for key in FALL_KEYS:
+            value = d.get(key)
+            bound = math.inf if key == 'min_height' else math.pi
+            if isinstance(value, bool) or not isinstance(value, int | float) or not 0.0 < value <= bound:
+                raise ValueError(f"{path}: fall.{key} is {value!r}, not a number above 0 and at most {bound}")
+        return cls(min_height=float(d['min_height']), max_roll=float(d['max_roll']), max_pitch=float(d['max_pitch']))
 
 
 @attrs.define(slots=False)
@@ -377,6 +402,14 @@ def _clamp_to_limits(data: dict[str, typing.Any], notes: list[str]) -> None:
         if (lo, hi) != (have.min, have.max):
             notes.append(f"velocity_limits.{axis} [{have.min}, {have.max}] exceeds limits.velocity.{axis} [{bound.min}, {bound.max}], clamped to [{lo}, {hi}]")
         planner[axis] = {'min': lo, 'max': hi} if isinstance(planner[axis], dict) else [lo, hi]
+    velocity = {axis: Range.from_value(bound_raw, f'limits.velocity.{axis}') for axis, bound_raw in (limits.get('velocity') or {}).items()}
+    actions = data.get('actions')
+    for action in (actions.get('discrete') or []) if isinstance(actions, dict) else []:
+        for axis, bound in velocity.items():
+            if axis in action and not bound.min <= float(action[axis]) <= bound.max:
+                clamped = min(max(float(action[axis]), bound.min), bound.max)
+                notes.append(f"actions.discrete {action.get('name')}.{axis} {action[axis]} exceeds limits.velocity.{axis} [{bound.min}, {bound.max}], clamped to {clamped}")
+                action[axis] = clamped
     planner = data.get('acceleration_limits')
     for axis, bound_raw in (limits.get('acceleration') or {}).items():
         if not isinstance(planner, dict) or axis not in planner:
@@ -388,7 +421,7 @@ def _clamp_to_limits(data: dict[str, typing.Any], notes: list[str]) -> None:
 
 
 def normalize_mobile(data: dict[str, typing.Any], overrides: typing.Mapping[str, object], *, label: str, known: frozenset[str], notes: list[str] | None = None) -> dict[str, typing.Any]:
-    """The mobile cap with ``limits`` materialized from ``planar``, ``actions.continuous`` defaulted to ``velocity_limits``, ``overrides`` applied, and the planner limits clamped to ``limits`` on every axis, a clamp noted unless an override of ``limits`` caused it."""
+    """The mobile cap with the planner limits defaulted to an authored ``limits``, ``limits`` materialized from ``planar``, ``actions.continuous`` defaulted to ``velocity_limits``, ``overrides`` applied, and the planner limits clamped to ``limits`` on every axis, a clamp noted unless an override of ``limits`` caused it."""
     for path in overrides:
         head, _, rest = path.partition('.')
         section = rest.partition('.')[0]
@@ -396,6 +429,9 @@ def normalize_mobile(data: dict[str, typing.Any], overrides: typing.Mapping[str,
             raise ValueError(f"{label}: cap override '{path}': the base's {section} limits live in 'limits', override 'limits.{rest}' (planar keeps gain, lag, traction, pivot and timeout)")
     declared = data.get('limits')
     out = copy.deepcopy(data)
+    for planner, section in (('velocity_limits', 'velocity'), ('acceleration_limits', 'acceleration')):
+        if planner not in out and isinstance(declared, dict) and isinstance(declared.get(section), dict):
+            out[planner] = copy.deepcopy(declared[section])
     actions = out.get('actions')
     if isinstance(actions, dict) and 'continuous' not in actions and isinstance(out.get('velocity_limits'), dict):
         envelope = {axis: Range.from_value(value, f'velocity_limits.{axis}') for axis, value in out['velocity_limits'].items()}
@@ -552,6 +588,12 @@ class MobileSpec(CapConfig):
         if self.raw.get('planar') is None and self.raw.get('limits') is None:
             return None
         return LimitsSpec.from_dict(_merged_limits(self.raw.get('planar'), self.raw.get('limits'), str(self.path)))
+
+    @property
+    def fall(self) -> FallLimits | None:
+        """The base pose limits beyond which a walking base has fallen, None for a base that cannot fall."""
+        v = self.raw.get('fall')
+        return None if v is None else FallLimits.from_dict(v, str(self.path))
 
     @property
     def laser(self) -> LaserSpec | None:
@@ -972,12 +1014,14 @@ class AcousticsSpec(CapConfig):
 
 @attrs.frozen
 class DriveSpec:
-    """One joint's servo: gains in N m/rad and N m s/rad (N/m, N s/m for prismatic), effort limit, and the command interface ros2_control drives it by."""
+    """One joint's servo: gains in N m/rad and N m s/rad (N/m, N s/m for prismatic), effort limit, the command interface ros2_control drives it by, and the drive train terms where authored."""
 
     kp: float
     kd: float
     effort: float
     command: str
+    armature: float | None = None
+    frictionloss: float | None = None
 
 
 @attrs.define(slots=False)
@@ -985,8 +1029,11 @@ class DrivesSpec(CapConfig):
     """The servo of every joint ros2_control commands by position: the rendered URDF's gains and effort limit under the `drives:` section of caps.yaml, keyed by joint."""
 
     def joint(self, name: str) -> DriveSpec:
+        from arena_robots.served_urdf import DRIVE_TRAIN_KEYS
+
         entry = self.raw[name]
-        return DriveSpec(kp=float(entry['kp']), kd=float(entry['kd']), effort=float(entry['effort']), command=str(entry['command']))
+        train = {key: float(entry[key]) for key in DRIVE_TRAIN_KEYS if key in entry}
+        return DriveSpec(kp=float(entry['kp']), kd=float(entry['kd']), effort=float(entry['effort']), command=str(entry['command']), **train)
 
     def all(self) -> dict[str, DriveSpec]:
         return {name: self.joint(name) for name in self.raw}
@@ -996,17 +1043,19 @@ class DrivesSpec(CapConfig):
 
 
 def _check_drives(data: dict[str, typing.Any], label: str) -> None:
+    from arena_robots.served_urdf import DRIVE_TRAIN_KEYS
     from arena_robots.urdf_facts import DRIVE_COMMANDS
 
     for name, entry in data.items():
         if not isinstance(entry, dict):
             raise ValueError(f"{label}: drives.{name} must be a mapping; got {entry!r}")
-        unknown = set(entry) - {'kp', 'kd', 'effort', 'command'}
+        known = {'kp', 'kd', 'effort', 'command', *DRIVE_TRAIN_KEYS}
+        unknown = set(entry) - known
         if unknown:
-            raise ValueError(f"{label}: drives.{name}: unknown keys {sorted(unknown)}, known: ['command', 'effort', 'kd', 'kp']")
+            raise ValueError(f"{label}: drives.{name}: unknown keys {sorted(unknown)}, known: {sorted(known)}")
         if entry.get('command') not in DRIVE_COMMANDS:
             raise ValueError(f"{label}: drives.{name}.command is {entry.get('command')!r}, known: {list(DRIVE_COMMANDS)}")
-        for key in ('kp', 'kd', 'effort'):
+        for key in ('kp', 'kd', 'effort', *(key for key in DRIVE_TRAIN_KEYS if key in entry)):
             value = entry.get(key)
             if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
                 raise ValueError(f"{label}: drives.{name}.{key} is {value!r}, not a number at least 0")
@@ -1186,6 +1235,7 @@ class RobotCaps:
     view: RobotView | None = None
     parts: dict[str, list[RequestPart]] = attrs.field(factory=dict)
     frames: dict[str, str] = attrs.field(factory=dict)
+    policy: str | None = None
 
     _cached: dict[str, typing.Any] = attrs.field(factory=dict, init=False)
     _notes: list[str] = attrs.field(factory=list, init=False)
@@ -1262,25 +1312,33 @@ class RobotCaps:
         prefix = f'{cap}.'
         return {path.removeprefix(prefix): value for path, value in self.all_overrides.items() if path.startswith(prefix)}
 
+    @property
+    def policy_spec(self) -> PolicyAssemblySpec | None:
+        """Resolved assembly policy variant for this instance, or None when the model declares none."""
+        if self.view is None:
+            return None
+        return self.view.resolve_policy(self.policy)
+
     def rendered_urdf(self) -> str:
         """The instance's canonical URDF."""
         from arena_robots import served_urdf
 
         assert self.view is not None
-        return served_urdf.canonical(self.view, self.parts, self.frames or None)
+        return served_urdf.canonical(self.view, self.parts, self.frames or None, policy=self.policy)
 
     def mass_split(self) -> dict[str, float]:
         """The instance's URDF mass in kg as ``base``, ``components`` and ``payload``, with their ``total``."""
         from arena_robots import served_urdf
 
         assert self.view is not None
-        return served_urdf.mass_split(self.view, self.parts, self.frames or None)
+        return served_urdf.mass_split(self.view, self.parts, self.frames or None, policy=self.policy)
 
     def served_urdf(self, **kwargs: typing.Any) -> ServedURDF:
         """The URDF file a simulator loads for this instance."""
         from arena_robots import served_urdf
 
         assert self.view is not None
+        kwargs.setdefault('policy', self.policy)
         return served_urdf.serve(self.view, self.parts, self.frames or None, **kwargs)
 
     def _lidar_form(self) -> str:
@@ -1312,10 +1370,10 @@ class RobotCaps:
         return copy.deepcopy(block)
 
     def holonomic(self) -> bool | None:
-        """Whether the base drives sideways: a mecanum, swerve or omni drive controller or a CHAMP gait, False for a base that does not drive, None without a control config or gait."""
+        """Whether the base drives sideways: a mecanum, swerve or omni drive controller, a CHAMP gait or a walking policy, False for a base that does not drive, None without a control config, gait or policy."""
         if self.view is None:
             return None
-        if (self.robot_dir / 'champ' / 'gait.yaml').is_file():
+        if (self.robot_dir / 'champ' / 'gait.yaml').is_file() or self.policy_spec is not None:
             return True
         if not (self._section('mobile') or {}).get('drive', True):
             return False
@@ -1361,7 +1419,13 @@ class RobotCaps:
         key = 'derived:mobile'
         if key not in self._cached:
             out: dict[str, typing.Any] = {}
-            outline = self.body.outline if self.view is not None else None
+            spec = self.policy_spec
+            if spec is not None:
+                from arena_robots import urdf_facts
+
+                outline = urdf_facts.collision_outline(self.rendered_urdf(), self.body.base_frame, positions=spec.initial_positions)
+            else:
+                outline = self.body.outline if self.view is not None else None
             if outline:
                 footprint = [[round(x, 4), round(y, 4)] for x, y in outline]
                 out['footprint'] = footprint
@@ -1482,6 +1546,11 @@ class RobotCaps:
         if cap == 'mobile':
             if any(key.partition('.')[0] == 'laser' for key in rel):
                 raise ValueError(f"{path}: cap override 'mobile.laser': the laser block is read from the rendered URDF, set the xacro arguments of the lidar part in its brackets{self._lidar_form()}")
+            spec = self.policy_spec
+            if spec is not None and spec.mobile:
+                from arena_robots.policies import deep_merge
+
+                data = deep_merge(data, spec.mobile)
             authored = self._with_pivot(data)
             data = normalize_mobile({**self._derived_mobile(), **authored}, rel, label=str(path), known=typed_fields(MobileSpec) | adapter_blocks(cap), notes=self._notes)
             footprint = data.get('footprint')
@@ -1547,6 +1616,11 @@ class RobotCaps:
         derived = urdf_facts.position_drives(self.rendered_urdf())
         authored = self._section('drives') or {}
         self._take_source('drives', authored, path)
+        spec = self.policy_spec
+        if spec is not None and spec.drives:
+            from arena_robots.policies import deep_merge
+
+            authored = deep_merge(authored, spec.drives)
         unknown = set(authored) - set(derived)
         if unknown:
             raise ValueError(f"{path}: drives names joints ros2_control does not command by position: {sorted(unknown)}, joints: {sorted(derived)}")
@@ -1650,7 +1724,12 @@ class RobotCaps:
         return {
             'format': SNAPSHOT_FORMAT,
             'model': self.robot_dir.name,
-            'request': {'parts': parts, 'params': params, 'overrides': copy.deepcopy(self.all_overrides)},
+            'request': {
+                'parts': parts,
+                'params': params,
+                'overrides': copy.deepcopy(self.all_overrides),
+                **({'policy': self.policy} if self.policy is not None else {}),
+            },
             'effective': effective,
             'provenance': {leaf: self.provenance(leaf) for cap, value in effective.items() for leaf in _leaves(cap, value)},
             'hash': self.caps_hash(),

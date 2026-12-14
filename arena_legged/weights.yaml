@@ -1,0 +1,13 @@
+files:
+- url: https://raw.githubusercontent.com/unitreerobotics/unitree_rl_gym/276801e46c5d433564f24658bac64f254b7d2d4b/deploy/pre_train/g1/motion.pt
+  dest: model/g1/motion.pt
+  sha256: cf668f75b90d1abf73d2b87612a6e76bccc61ff7e083b63582d3f6aaa3c1759d
+- url: https://raw.githubusercontent.com/unitreerobotics/unitree_rl_lab/4960b84732b0c2ec593dccbfe963fda1bcd7b1e3/deploy/robots/g1_29dof/config/policy/velocity/v0/exported/policy.onnx
+  dest: model/g1/unitree_rl_lab_v0.onnx
+  sha256: 610c27e463a8f666aa50a06346678c00b4df3859f10b54bcc1f817c28251406f
+- url: https://raw.githubusercontent.com/unitreerobotics/unitree_rl_gym/276801e46c5d433564f24658bac64f254b7d2d4b/deploy/pre_train/h1/motion.pt
+  dest: model/h1/motion.pt
+  sha256: 44a0fbceb81f3877833ae9a398d039bea1759cb0d3c8188181013885f70589eb
+- url: https://raw.githubusercontent.com/unitreerobotics/unitree_rl_gym/276801e46c5d433564f24658bac64f254b7d2d4b/deploy/pre_train/h1_2/motion.pt
+  dest: model/h1_2/motion.pt
+  sha256: ea3003268d5d2e4b5004eb26d0969fbfdedced265ceeec7bf0b335309259cc80

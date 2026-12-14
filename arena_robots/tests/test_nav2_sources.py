@@ -249,3 +249,15 @@ def test_social_cost_layer_overlay_retunes_the_dwb_obstacle_critic():
     assert follow_path["plugin"] == "dwb_core::DWBLocalPlanner"
     assert (follow_path["BaseObstacle.sum_scores"], follow_path["BaseObstacle.scale"]) == (True, 0.3)
     assert follow_path["PathAlign.scale"] == 32.0
+
+
+def test_a_local_observation_include_naming_no_volumetric_sensor_raises(tmp_path):
+    pytest.importorskip("xacro")
+    arguments = Nav2Bringup(RobotIdentifier("jackal").resolve_sync(), "/env_0/jackal").planner_launch_arguments()
+    ctx = launch.LaunchContext()
+    mobile = yaml.safe_load(Path(launch.utilities.perform_substitutions(ctx, launch.utilities.normalize_to_list_of_substitutions(arguments["mobile_caps"]))).read_text())
+    mobile["nav2"] = {"local_observation": {"include": ["lidar_point"]}}
+    typo = tmp_path / "mobile.yaml"
+    typo.write_text(yaml.safe_dump(mobile))
+    with pytest.raises(ValueError, match="lidar_point"):
+        SensorsDerivedYAML(str(typo), arguments["sensors_json"]).perform(ctx)
