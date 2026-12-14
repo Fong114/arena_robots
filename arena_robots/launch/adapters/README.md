@@ -29,6 +29,10 @@ resolves to `config/nav2/overlays/<name>.yaml`) merged over `nav2.yaml`. Its
 top-level `substitutions:` mapping is instead merged over the planner configs,
 where `${...}` values such as `controller_plugins_dict` come from.
 
+The `follow_point` interplanner uses `GoalUpdater` and replans at 5 Hz over
+the full path. The `follow_dynamic` overlay sets the local voxel decay to 1 s;
+`follow_dynamic_rpp` also enables velocity-scaled RPP lookahead.
+
 `mapping` picks the global costmap's map (`robot.mobile.mapping:=slam`).
 `static` (default) reads the env's map server under `arena_env_node`. `slam` starts
 `slam_toolbox` with [`config/nav2/slam.yaml`](../../config/nav2/slam.yaml) on the

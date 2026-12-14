@@ -1,0 +1,5 @@
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      voxel_layer:
+        voxel_decay: 1.0
