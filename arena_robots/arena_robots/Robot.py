@@ -13,6 +13,7 @@ from arena_simulation_setup.utils.models import ModelWrapper
 from arena_simulation_setup.utils.models.model_loader import ModelProvider_USD
 
 from arena_robots import assembly as assembly_mod
+from arena_robots import policies as policies_mod
 from arena_robots import preset as preset_mod
 from arena_robots import urdf_facts
 from arena_robots.acoustic_profile import effective_profile
@@ -352,24 +353,32 @@ class RobotView(PathView):
         resolved = assembly_mod.apply_frame_overrides(resolved, frames or {})
         return render_effective_sensors(resolved, _CATALOG, prefix=self.assembly.prefix)
 
+    def resolve_policy(self, policy: str | None = None) -> policies_mod.PolicyAssemblySpec | None:
+        """Resolve an optional assembly policy variant against this robot's policies."""
+        default = self.assembly.policy if self.assembly is not None else None
+        return policies_mod.resolve_policy(self.path, policy, default=default)
+
     def effective_caps(
         self,
         parts: dict[str, list[assembly_mod.RequestPart]],
         *,
         frames: dict[str, str] | None = None,
         caps: dict[str, object] | None = None,
+        policy: str | None = None,
     ) -> RobotCaps:
         """The robot's effective :class:`RobotCaps` for a parts request (``{}`` for
         pure defaults), mirroring :meth:`effective_sensors`, with the instance's cap
         overrides ``caps`` applied, backed by this view so URDF-derived facts resolve. Robots
         with an assembly.yaml get ``resolved``/``catalog`` set so `.available`/instances see
         placement-derived caps."""
+        resolved_policy = self.resolve_policy(policy)
+        policy_name = resolved_policy.name if resolved_policy is not None else None
         resolved = self._resolved(parts)
         if resolved is None:
-            return RobotCaps(self.caps.robot_dir, overrides=dict(caps or {}), view=self, parts=parts)
+            return RobotCaps(self.caps.robot_dir, overrides=dict(caps or {}), view=self, parts=parts, policy=policy_name)
         assert self.assembly is not None
         resolved = assembly_mod.apply_frame_overrides(resolved, frames or {})
-        return RobotCaps(self.caps.robot_dir, resolved=resolved, catalog=_CATALOG, prefix=self.assembly.prefix, overrides=dict(caps or {}), view=self, parts=parts, frames=dict(frames or {}))
+        return RobotCaps(self.caps.robot_dir, resolved=resolved, catalog=_CATALOG, prefix=self.assembly.prefix, overrides=dict(caps or {}), view=self, parts=parts, frames=dict(frames or {}), policy=policy_name)
 
     def power_profile(self, caps: RobotCaps) -> dict[str, float | int] | None:
         """Power-publisher parameters from the instance's effective power and body facts plus the resolved component draw. ``None`` when unpowered."""

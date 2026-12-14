@@ -141,6 +141,8 @@ Nav2 ends a `navigate_to_pose` goal once its controller's goal checker passes, a
 
 Nav2 planners and controllers do not reverse reliably and may rotate in place, which is unsafe with an arm inside a shelf. A goal that lies straight along the base heading, between 0.02 m and 1 m away, within its lateral and yaw tolerances (0.05 when unset), is therefore driven with the `backup` behavior when behind and `drive_on_heading` when ahead, at 0.1 m/s with collision checks on. If the behavior server is not ready, or rejects the goal, the handler sends `navigate_to_pose` instead.
 
+Under lockstep the handler gates the sim on the `nav/<robot>` beat, one controller period (`1 / controller_frequency` of `controller_server`, 0.1 s when unread). While a goal runs, it registers the beat at the first controller output on `cmd_vel_nav` of an executing `FollowPath` goal, or at the first behavior output on `cmd_vel_smoothed` of an executing `spin`, `backup` or `drive_on_heading` goal (recoveries and straight moves alike). It releases the beat when none of them executes any more, when their action server leaves the graph, or when the last goal ends. Each heartbeat carries the header stamp of the output it answers.
+
 ## Reach pose on MoveIt
 
 `reach_pose/moveit.py` plans every `ReachPose` goal through the arm's `move_group`. Goal fields beyond the target:

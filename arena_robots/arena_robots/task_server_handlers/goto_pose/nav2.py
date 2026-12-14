@@ -5,20 +5,23 @@ from typing import TYPE_CHECKING
 
 import rclpy.time
 import tf2_ros
-from action_msgs.msg import GoalStatus
+from action_msgs.msg import GoalStatus, GoalStatusArray
 from arena_robots_msgs.action import GotoPose
-from geometry_msgs.msg import PoseStamped, Quaternion, Twist
+from geometry_msgs.msg import PoseStamped, Quaternion, TwistStamped
 from nav2_msgs.action import BackUp, DriveOnHeading, NavigateToPose
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.action import ActionClient
+from rclpy.clock import Clock
 from rclpy.duration import Duration
+from rclpy.qos import qos_profile_action_status_default
 
 from arena_robots.lockstep_beat import LockstepBeat
 from arena_robots.task_server_handlers import NativeGoals, TaskHandler, _await_within, _executor_sleep
 
 if TYPE_CHECKING:
     from arena_rclpy_mixins.Time import TimeNode
+    from builtin_interfaces.msg import Time as TimeMsg
     from rclpy.action import CancelResponse
     from rclpy.action.server import ServerGoalHandle
     from rclpy.client import Client
@@ -44,6 +47,8 @@ _STRAIGHT_ALLOWANCE_FACTOR = 3.0
 _STRAIGHT_ALLOWANCE_EXTRA_S = 10.0
 _STRAIGHT_DEFAULT_TOLERANCE = 0.05
 _BEHAVIOR_WAIT_S = 1.0
+_DRIVING_BEHAVIORS = ("spin", "backup", "drive_on_heading")
+_PRODUCER_CHECK_S = 1.0
 
 
 def _yaw(q: Quaternion) -> float:
@@ -68,10 +73,77 @@ class GotoPoseHandlerNav2(TaskHandler[GotoPose.Goal, GotoPose.Feedback, GotoPose
         self._drive_client = ActionClient(node, DriveOnHeading, str(bringup.namespace("drive_on_heading")))
         self._beat = LockstepBeat(node, "nav")
         self._beat_period: float | None = None
+        self._period = _CONTROLLER_PERIOD_FALLBACK
+        self._executing = 0
+        self._following = False
+        self._behaving: dict[str, bool] = dict.fromkeys(_DRIVING_BEHAVIORS, False)
+        self._gating = False
+        self._acquiring = False
+        self._stamp: TimeMsg | None = None
         self._nav2_goals = NativeGoals()
         self._base_frame = bringup.frame + bringup.caps.body.base_frame
         self._checker_defaults: dict[str, float] | None = None
-        node.create_subscription(Twist, str(bringup.namespace("cmd_vel_nav")), lambda _msg: self._beat.pulse(), 10)
+        self._follow_path_status = str(bringup.namespace("follow_path", "_action", "status"))
+        node.create_subscription(TwistStamped, str(bringup.namespace("cmd_vel_nav")), self._on_controller_output, 10)
+        node.create_subscription(TwistStamped, str(bringup.namespace("cmd_vel_smoothed")), self._on_behavior_output, 10)
+        node.create_subscription(GoalStatusArray, self._follow_path_status, self._on_follow_path_status, qos_profile_action_status_default)
+        for name in _DRIVING_BEHAVIORS:
+            node.create_subscription(GoalStatusArray, self._behavior_status(name), lambda msg, name=name: self._on_behavior_status(name, msg), qos_profile_action_status_default)
+        node.create_timer(_PRODUCER_CHECK_S, self._check_producers, clock=Clock())
+
+    def _behavior_status(self, name: str) -> str:
+        return str(self._bringup.namespace(name, "_action", "status"))
+
+    def _on_follow_path_status(self, msg: GoalStatusArray) -> None:
+        self._following = any(status.status == GoalStatus.STATUS_EXECUTING for status in msg.status_list)
+        self._settle()
+
+    def _on_behavior_status(self, name: str, msg: GoalStatusArray) -> None:
+        self._behaving[name] = any(status.status == GoalStatus.STATUS_EXECUTING for status in msg.status_list)
+        self._settle()
+
+    def _check_producers(self) -> None:
+        """Drop the driving state of an action server that left the graph without ending its goal."""
+        if self._following and self._node.count_publishers(self._follow_path_status) == 0:
+            self._following = False
+            self._settle()
+        for name, behaving in self._behaving.items():
+            if behaving and self._node.count_publishers(self._behavior_status(name)) == 0:
+                self._behaving[name] = False
+                self._settle()
+
+    def _settle(self) -> None:
+        if not self._following and not any(self._behaving.values()):
+            self._idle()
+
+    def _on_controller_output(self, msg: TwistStamped) -> None:
+        self._on_output(msg, driving=self._following)
+
+    def _on_behavior_output(self, msg: TwistStamped) -> None:
+        self._on_output(msg, driving=any(self._behaving.values()))
+
+    def _on_output(self, msg: TwistStamped, *, driving: bool) -> None:
+        """Gate the sim on the nav beat from the first output of an executing FollowPath or behavior goal."""
+        if not driving or self._executing <= 0:
+            return
+        self._stamp = msg.header.stamp
+        if not self._gating:
+            self._gating = True
+            self._acquiring = True
+            self._node.executor.create_task(self._gate())
+        elif not self._acquiring:
+            self._beat.pulse(self._stamp)
+
+    async def _gate(self) -> None:
+        await self._beat.acquire(self._period)
+        self._acquiring = False
+        self._beat.pulse(self._stamp)
+
+    def _idle(self) -> None:
+        executor = self._node.executor
+        if self._gating and executor is not None:
+            self._gating = False
+            executor.create_task(self._beat.release())
 
     async def _controller_period(self) -> float:
         """One controller tick in sim seconds, read once from controller_server."""
@@ -109,7 +181,8 @@ class GotoPoseHandlerNav2(TaskHandler[GotoPose.Goal, GotoPose.Feedback, GotoPose
                 return result
             await _executor_sleep(self._node, 0.1, wall=True)
 
-        await self._beat.acquire(await self._controller_period())
+        self._period = await self._controller_period()
+        self._executing += 1
         try:
             along = self._straight_distance(arena_goal)
             if along is not None:
@@ -123,7 +196,9 @@ class GotoPoseHandlerNav2(TaskHandler[GotoPose.Goal, GotoPose.Feedback, GotoPose
                 if restore:
                     await self._set_parameters(restore)
         finally:
-            await self._beat.release()
+            self._executing -= 1
+            if self._executing == 0:
+                self._idle()
 
     def _straight_distance(self, goal: GotoPose.Goal) -> float | None:
         """The signed distance along the base heading when the goal is a short straight move within tolerance, else None."""
@@ -157,7 +232,6 @@ class GotoPoseHandlerNav2(TaskHandler[GotoPose.Goal, GotoPose.Feedback, GotoPose
         behavior_goal.time_allowance = Duration(seconds=distance / _STRAIGHT_SPEED * _STRAIGHT_ALLOWANCE_FACTOR + _STRAIGHT_ALLOWANCE_EXTRA_S).to_msg()
 
         def _on_feedback(fb_msg: BackUp.Impl.FeedbackMessage | DriveOnHeading.Impl.FeedbackMessage) -> None:
-            self._beat.pulse()
             remaining = max(distance - fb_msg.feedback.distance_traveled, 0.0)
             arena_fb = GotoPose.Feedback()
             arena_fb.distance_remaining = remaining

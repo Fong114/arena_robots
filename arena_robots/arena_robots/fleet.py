@@ -157,7 +157,7 @@ class RobotBinding:
         except _MODEL_ERRORS as exc:
             error = f"could not resolve robot model {model!r}: {exc}"
             facts = _ModelFacts(base_frame="base_link", odom_topic="", wheel_separation_m=None, max_linear_mps=0.0)
-        topics = [odom_topic_template.format(namespace=namespace, name=name), f"{namespace}/odom"]
+        topics = [f"{namespace}/odom", odom_topic_template.format(namespace=namespace, name=name)]
         if facts.odom_topic:
             topics.append(f"{namespace}/{facts.odom_topic}")
         return cls(
