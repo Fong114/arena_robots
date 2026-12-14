@@ -289,6 +289,30 @@ collision_monitor:
     transform_tolerance:  0.2
     base_shift_correction: true
 
+collision_detector:
+  ros__parameters:
+    frequency: 10.0
+    observation_sources: ${collision_sources}
+    ${**collision_sources_dict}: ''
+    polygons: ["ClearanceZone"]
+    ClearanceZone:
+      ${**clearance_zone}: ''
+      action_type: "none"
+      min_points: 3
+      visualize: true
+      polygon_pub_topic: polygon_clearance
+    base_frame_id: ${frame:-}${base_frame:-base_link}
+    odom_frame_id: ${frame:-}${odom_frame:-odom}
+    use_sim_time: true
+    source_timeout: 0.0
+    transform_tolerance: 0.2
+    base_shift_correction: true
+
+clearance_speed_relay:
+  ros__parameters:
+    limit_percentage: ${clearance_speed_percentage}
+    use_sim_time: true
+
 
     # # 4) QoS overrides 
     # allow_parameter_qos_overrides: true

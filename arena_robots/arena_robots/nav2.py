@@ -23,6 +23,8 @@ _TYPE_TO_NAV2: dict[str, str] = {
 # Fallback raytrace/obstacle range when the mobile cap carries no laser block
 _DEFAULT_LIDAR_RANGE = 10.0
 
+CLEARANCE_MARGIN = 0.25  # m
+
 _CLEARING_SUFFIX = "_clearing"
 _VOLUMETRIC_MAX_OBSTACLE_HEIGHT = 0.8
 _STVL_X_FORWARD_FRUSTUM = 1
@@ -387,15 +389,62 @@ class Nav2KinematicsDerivedYAML(YAMLFileSubstitution):
         return tmp.name
 
 
+def _footprint_box(mobile: MobileSpec, margin: float) -> dict[str, typing.Any] | None:
+    footprint = mobile.footprint
+    if footprint:
+        xs = [x for x, _ in footprint]
+        ys = [y for _, y in footprint]
+        x0, x1, y0, y1 = min(xs) - margin, max(xs) + margin, min(ys) - margin, max(ys) + margin
+        return {'type': 'polygon', 'points': stringify_float_matrix([[x1, y1], [x1, y0], [x0, y0], [x0, y1]])}
+    if mobile.radius is not None:
+        return {'type': 'circle', 'radius': mobile.radius + margin}
+    return None
+
+
+def clearance_latency(sensors: list[dict[str, typing.Any]], nav2_params: dict[str, typing.Any]) -> float:
+    """One scan period of the primary lidar plus one controller period, in seconds."""
+    period = 1.0 / float(nav2_params['controller_server']['ros__parameters']['controller_frequency'])
+    for kind in (SensorType.LASERSCAN.value, SensorType.POINTCLOUD.value):
+        rates = [float(d['geometry'].get('update_rate', 0.0)) for d in sensors if d['type'] == kind and d.get('geometry')]
+        rates = [rate for rate in rates if rate > 0.0]
+        if rates:
+            return period + 1.0 / rates[0]
+    return period
+
+
+def clearance_zone(mobile: MobileSpec, latency: float) -> tuple[dict[str, typing.Any], float] | None:
+    """Footprint grown by CLEARANCE_MARGIN plus the braking distance down to the speed that stops within CLEARANCE_MARGIN after `latency`, and that speed, braking at `acceleration_limits` or else the base `limits`."""
+    vel = mobile.velocity_limits
+    acc = mobile.acceleration_limits
+    limits = mobile.limits
+    a = acc.linear if acc is not None else (math.inf if limits is None else limits.acceleration.get('linear', math.inf))
+    if vel is None or not 0.0 < a < math.inf:
+        return None
+    cap = a * (math.sqrt(latency**2 + 2.0 * CLEARANCE_MARGIN / a) - latency)
+    if cap >= vel.linear.max:
+        return None
+    shape = _footprint_box(mobile, CLEARANCE_MARGIN + (vel.linear.max**2 - cap**2) / (2.0 * a))
+    if shape is None:
+        return None
+    return shape, cap
+
+
 class Nav2CollisionDerivedYAML(YAMLFileSubstitution):
     """Compile top-level `footprint` and `polygons_dict` from the mobile section of caps.yaml
     into the stringified form nav2's collision_monitor expects, overriding any
     raw float lists emitted by the preceding YAMLFileSubstitution(mobile_path),
-    and emit the costmaps' `inflation_radius`."""
+    and emit the costmaps' `inflation_radius` and, given the sensors and nav2 params, the clearance zone."""
 
-    def __init__(self, mobile_path: launch.SomeSubstitutionsType):
+    def __init__(
+        self,
+        mobile_path: launch.SomeSubstitutionsType,
+        sensors_json: launch.SomeSubstitutionsType | None = None,
+        nav2_params: launch.SomeSubstitutionsType | None = None,
+    ):
         super().__init__(path=[], default={}, substitute=False)
         self._path = launch.utilities.normalize_to_list_of_substitutions(mobile_path)
+        self._sensors_json = None if sensors_json is None else launch.utilities.normalize_to_list_of_substitutions(sensors_json)
+        self._nav2_params = None if nav2_params is None else launch.utilities.normalize_to_list_of_substitutions(nav2_params)
 
     def perform(self, context: launch.LaunchContext) -> str:
         path_str = launch.utilities.perform_substitutions(context, self._path)
@@ -437,6 +486,28 @@ class Nav2CollisionDerivedYAML(YAMLFileSubstitution):
                         polygon_entry['radius'] = entry['radius']
                 compiled[name] = polygon_entry
             out['polygons_dict'] = compiled
+
+        vel = mobile.velocity_limits
+        if self._sensors_json is not None and self._nav2_params is not None and vel is not None:
+            sensors = json.loads(launch.utilities.perform_substitutions(context, self._sensors_json))
+            with open(launch.utilities.perform_substitutions(context, self._nav2_params)) as f:
+                nav2_params = yaml.safe_load(f)
+            zone = clearance_zone(mobile, clearance_latency(sensors, nav2_params))
+            if zone is not None:
+                shape, cap = zone
+                out['clearance_zone'], out['clearance_speed_percentage'] = shape, 100.0 * cap / vel.linear.max
+                limit = {
+                    **shape,
+                    'action_type': 'limit',
+                    'linear_limit': cap,
+                    'angular_limit': vel.angular.max,
+                    'min_points': 3,
+                    'visualize': True,
+                    'polygon_pub_topic': 'polygon_limit',
+                    'enabled': True,
+                }
+                out['polygons'] = [*out.get('polygons', ['StopPolygon']), 'ClearanceLimit']
+                out['polygons_dict'] = {**out.get('polygons_dict', {}), 'ClearanceLimit': limit}
 
         tmp = tempfile.NamedTemporaryFile(mode='w', delete=False, suffix='.yaml')
         yaml.dump(out if out else {}, tmp)

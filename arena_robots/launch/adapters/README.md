@@ -48,6 +48,17 @@ Velocity commands run through a chain of stamped topics inside nav2
 `collision_monitor` output goes to `cmd_vel_sink` and no `twist_unstamper`
 runs, so the RL agent's `cmd_vel` is the only command.
 
+Every robot slows near obstacles to the speed `v` that stops it within 0.25 m, `v*t + v^2/(2a) = 0.25`,
+with `a` the linear `acceleration_limits` of its mobile cap (else its base `limits.acceleration`) and `t` one scan period of its first lidar
+(`update_rate` of the URDF sensor) plus one `controller_frequency` period. `clearance_zone` in
+[`nav2.py`](../../arena_robots/nav2.py) grows the footprint by 0.25 m plus the braking distance from top
+speed down to `v`. While the scan or cloud puts points in that zone, `collision_monitor` caps the base at
+`v` and `clearance_speed_relay` sends the same limit to the controller on `speed_limit`, so every nav2
+controller plans at the speed it gets. The limit lifts after 10 clear readings of `collision_detector`.
+A robot without a finite linear acceleration limit, or with a top speed below `v`, gets no zone. The
+hearing overlay points the controller at `hearing/speed_limit`, so with it only the `collision_monitor`
+cap applies.
+
 `base_frame` is the robot's effective `body.base_frame`, passed by `Nav2Bringup` and `DrlBringup`.
 
 `mobile_caps` and `sensors_json` are required. `mobile_caps` is the effective `mobile` cap of the
