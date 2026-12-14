@@ -1,0 +1,41 @@
+mobile:
+  odom_frame: odom
+
+  footprint_padding: 0.05
+
+  fall:
+    min_height: 0.5131
+    max_roll: 1.0472
+    max_pitch: 1.0472
+
+  limits:
+    velocity: {linear: [-0.5, 0.5], lateral: [-0.5, 0.5], angular: [-0.5, 0.5]}
+    acceleration: {linear: 0.625, lateral: 0.625, angular: 0.625}
+
+  planar:
+    gain: {linear: 1.0, lateral: 1.0, angular: 1.0}
+    lag: 0.25
+    traction: .inf
+    timeout: 0.5
+
+  actions:
+    discrete:
+      - {name: move_forward, linear: 0.3, angular: 0.0}
+      - {name: move_backward, linear: -0.15, angular: 0.0}
+      - {name: strafe_left, linear: 0.0, lateral: 0.2, angular: 0.0}
+      - {name: strafe_right, linear: 0.0, lateral: -0.2, angular: 0.0}
+      - {name: turn_left, linear: 0.15, angular: 0.35}
+      - {name: turn_right, linear: 0.15, angular: -0.35}
+      - {name: turn_strong_left, linear: 0.0, angular: 0.5}
+      - {name: turn_strong_right, linear: 0.0, angular: -0.5}
+      - {name: stop, linear: 0.0, angular: 0.0}
+
+  nav2:
+    local_observation:
+      include: [mid360_points]
+      min_obstacle_height: 0.25
+    global_observation:
+      include: [mid360_points]
+      min_obstacle_height: 0.25
+      obstacle_max_range: 5.0
+      raytrace_max_range: 12.0

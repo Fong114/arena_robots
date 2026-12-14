@@ -227,7 +227,28 @@ def _joint_tree(root: ET.Element) -> dict[str, list[tuple[ET.Element, str]]]:
     return children
 
 
-def _link_poses(root: ET.Element, base_link: str, only: Callable[[ET.Element], bool] | None = None) -> dict[str, np.ndarray]:
+def _motion(joint: ET.Element, position: float) -> np.ndarray:
+    matrix = np.eye(4)
+    kind = joint.get("type")
+    if kind not in ("revolute", "continuous", "prismatic") or position == 0.0:
+        return matrix
+    axis_element = joint.find("axis")
+    axis = np.array(_floats((None if axis_element is None else axis_element.get("xyz")) or "1 0 0", 3))
+    axis = axis / np.linalg.norm(axis)
+    if kind == "prismatic":
+        matrix[:3, 3] = axis * position
+        return matrix
+    cross = np.array([[0.0, -axis[2], axis[1]], [axis[2], 0.0, -axis[0]], [-axis[1], axis[0], 0.0]])
+    matrix[:3, :3] = np.eye(3) + math.sin(position) * cross + (1.0 - math.cos(position)) * cross @ cross
+    return matrix
+
+
+def _link_poses(
+    root: ET.Element,
+    base_link: str,
+    only: Callable[[ET.Element], bool] | None = None,
+    positions: Mapping[str, float] | None = None,
+) -> dict[str, np.ndarray]:
     children = _joint_tree(root)
     poses = {base_link: np.eye(4)}
     queue = [base_link]
@@ -236,7 +257,8 @@ def _link_poses(root: ET.Element, base_link: str, only: Callable[[ET.Element], b
         for joint, child in children.get(parent, []):
             if child in poses or (only is not None and not only(joint)):
                 continue
-            poses[child] = poses[parent] @ _transform(joint.find("origin"))
+            motion = np.eye(4) if positions is None else _motion(joint, positions.get(str(joint.get("name")), 0.0))
+            poses[child] = poses[parent] @ _transform(joint.find("origin")) @ motion
             queue.append(child)
     return poses
 
@@ -568,20 +590,24 @@ def collision_outline(
     base_link: str,
     max_vertices: int = 8,
     mesh_resolver: Callable[[str], Path | None] | None = None,
+    positions: Mapping[str, float] | None = None,
 ) -> list[tuple[float, float]] | None:
-    """Ground-plane convex hull of the base, its fixed-joint links and its wheels at zero joint position, counterclockwise and reduced to `max_vertices`."""
+    """Ground-plane convex hull, counterclockwise and reduced to `max_vertices`, of the base, its fixed-joint links and its wheels at zero joint position, or of every link at `positions` (zero for the joints it omits) when given."""
     resolver = mesh_resolver if mesh_resolver is not None else _default_resolver
     root = ET.fromstring(urdf)
     links = {str(link.get("name")): link for link in root.findall("link")}
     if base_link not in links:
         return None
-    body = _link_poses(root, base_link, only=lambda joint: joint.get("type") == "fixed")
-    poses = dict(body)
-    children = _joint_tree(root)
-    for parent, pose in body.items():
-        for joint, child in children.get(parent, []):
-            if joint.get("type") == "continuous" and child not in poses:
-                poses[child] = pose @ _transform(joint.find("origin"))
+    if positions is not None:
+        poses = _link_poses(root, base_link, positions=positions)
+    else:
+        body = _link_poses(root, base_link, only=lambda joint: joint.get("type") == "fixed")
+        poses = dict(body)
+        children = _joint_tree(root)
+        for parent, pose in body.items():
+            for joint, child in children.get(parent, []):
+                if joint.get("type") == "continuous" and child not in poses:
+                    poses[child] = pose @ _transform(joint.find("origin"))
     projected: list[tuple[float, float]] = []
     for name, pose in poses.items():
         link = links.get(name)

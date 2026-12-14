@@ -1,0 +1,13 @@
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      voxel_layer:
+        voxel_decay: 1.0
+
+substitutions:
+  controller_plugins_dict:
+    FollowPath:
+      use_velocity_scaled_lookahead_dist: true
+      lookahead_time: 1.5
+      min_lookahead_dist: 0.3
+      max_lookahead_dist: 3.0

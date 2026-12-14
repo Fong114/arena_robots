@@ -16,7 +16,7 @@ from launch.actions import GroupAction, IncludeLaunchDescription, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import PathJoinSubstitution
 from launch_ros.actions import Node, SetRemap
-from launch_ros.descriptions import ParameterFile
+from launch_ros.descriptions import ParameterFile, ParameterValue
 from launch_ros.substitutions import FindPackageShare
 from nav2_common.launch import RewrittenYaml
 
@@ -60,11 +60,16 @@ def generate_launch_description():
     def retrieve(key):
         return YAMLRetrieveSubstitution(interplanner_yaml, key)
 
+    nav2_params = YAMLMergeSubstitution(
+        YAMLFileSubstitution(nav2_cfg('nav2.yaml')),
+        YAMLDropSubstitution(overlay, 'substitutions'),
+    )
+
     substitutions = YAMLMergeSubstitution(
         YAMLFileSubstitution(nav2_cfg('defaults', 'model_params.yaml')),
         YAMLFileSubstitution(mobile_path),
         Nav2SubBlockYAML(mobile_path),
-        Nav2CollisionDerivedYAML(mobile_path),
+        Nav2CollisionDerivedYAML(mobile_path, sensors_json.substitution, nav2_params),
         Nav2KinematicsDerivedYAML(mobile_path),
         SensorsDerivedYAML(mobile_path, sensors_json.substitution, frame.substitution),
         YAMLFileSubstitution(nav2_cfg('defaults', 'controller_config.yaml')),
@@ -81,12 +86,8 @@ def generate_launch_description():
                 **arena_env_node.dict,
                 **env_namespace.dict,
                 'namespace': namespace.substitution,
-                # In train_mode the RL environment publishes cmd_vel directly.
-                # Redirect the collision_monitor output to a dead topic so it
-                # never overwrites the RL agent's velocity commands.
                 'map_topic': PythonExpression(['"', namespace.substitution, '/map" if "', mapping.substitution, '" == "slam" else "', arena_env_node.substitution, '/map"']),
                 'scan_topic': scan_topic.substitution,
-                'cmd_vel_out_topic': PythonExpression(['"cmd_vel_sink" if "', train_mode.substitution, '" == "true" else "cmd_vel"']),
                 'default_nav_to_pose_bt_xml': retrieve('bt_navigator/ros__parameters/default_nav_to_pose_bt_xml'),
                 'default_nav_through_poses_bt_xml': retrieve('bt_navigator/ros__parameters/default_nav_through_poses_bt_xml'),
                 'plugin_lib_names': retrieve('bt_navigator/ros__parameters/plugin_lib_names'),
@@ -96,12 +97,7 @@ def generate_launch_description():
     )
 
     substituted_parameters = YAMLReplaceSubstitution(
-        obj=YAMLFileSubstitution(
-            YAMLMergeSubstitution(
-                YAMLFileSubstitution(nav2_cfg('nav2.yaml')),
-                YAMLDropSubstitution(overlay, 'substitutions'),
-            )
-        ),
+        obj=YAMLFileSubstitution(nav2_params),
         substitutions=YAMLFileSubstitution(substitutions),
     )
 
@@ -127,11 +123,12 @@ def generate_launch_description():
         allow_substs=True,
     )
 
-    full_lifecycle_nodes = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server', 'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor']
+    full_lifecycle_nodes = ['controller_server', 'smoother_server', 'planner_server', 'behavior_server', 'bt_navigator', 'waypoint_follower', 'velocity_smoother', 'collision_monitor', 'collision_detector']
 
     def launch_setup(context, *args, **kwargs):
         tgn = arena_env_node.substitution.perform(context)
         is_planner_only = planner_only.substitution.perform(context).lower() == 'true'
+        is_train_mode = train_mode.substitution.perform(context).lower() == 'true'
         mapping_mode = mapping.substitution.perform(context)
         if mapping_mode not in MAPPING_MODES:
             raise ValueError(f"mapping {mapping_mode!r} is none of {', '.join(MAPPING_MODES)}")
@@ -152,7 +149,7 @@ def generate_launch_description():
         else:
             lifecycle_nodes = full_lifecycle_nodes
             # cmd_vel chain: controller -> cmd_vel_nav -> smoother -> cmd_vel_smoothed <- behaviors
-            #                cmd_vel_smoothed -> collision_monitor -> cmd_vel (-> twist_stamper)
+            #                cmd_vel_smoothed -> collision_monitor -> cmd_vel_monitored -> twist_unstamper -> cmd_vel (-> twist_stamper)
             nav2_nodes = [
                 Node(
                     package='nav2_controller',
@@ -182,8 +179,27 @@ def generate_launch_description():
                     parameters=[nav2_configured_params],
                     remappings=[('cmd_vel', 'cmd_vel_nav'), ('smoothed_cmd_vel', 'cmd_vel_smoothed')],
                 ),
-                Node(package='nav2_collision_monitor', executable='collision_monitor', name='collision_monitor', output='screen', parameters=[nav2_configured_params]),
+                Node(
+                    package='nav2_collision_monitor',
+                    executable='collision_monitor',
+                    name='collision_monitor',
+                    output='screen',
+                    parameters=[nav2_configured_params, {'cmd_vel_out_topic': 'cmd_vel_sink' if is_train_mode else 'cmd_vel_monitored'}],
+                ),
+                Node(package='nav2_collision_monitor', executable='collision_detector', name='collision_detector', output='screen', parameters=[nav2_configured_params]),
+                Node(package='arena_robots', executable='clearance_speed_relay', name='clearance_speed_relay', output='screen', parameters=[nav2_configured_params]),
             ]
+            if not is_train_mode:
+                nav2_nodes.append(
+                    Node(
+                        package='twist_stamper',
+                        executable='twist_unstamper',
+                        name='twist_unstamper',
+                        output='screen',
+                        parameters=[{'use_sim_time': ParameterValue(use_sim_time.substitution, value_type=bool)}],
+                        remappings=[('cmd_vel_in', 'cmd_vel_monitored'), ('cmd_vel_out', 'cmd_vel')],
+                    )
+                )
 
         if slam:
             lifecycle_nodes = ['slam_toolbox', *lifecycle_nodes]

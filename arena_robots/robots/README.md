@@ -80,7 +80,7 @@ Adapters declare `requires: frozenset[str]` via `@BringupMeta.attach(requires=fr
 | `gripper` | **dict** (named instances) | end effector with one actuated joint (`joint`, `controller`, `positions`, `max_effort`, optional `arm`), commanded by the `direct` gripper adapter |
 | `power` | flat (fact block) | parameters of the power model |
 | `acoustics` | flat (fact block) | parameters of the acoustic emission model |
-| `drives` | per joint (fact block) | servo of every joint ros2_control commands by position (`kp`, `kd`, `effort`, `command: position\|effort`), derived from the rendered URDF, author only what differs |
+| `drives` | per joint (fact block) | servo of every joint ros2_control commands by position (`kp`, `kd`, `effort`, `command: position\|effort`), derived from the rendered URDF, author only what differs, plus the drive train terms `armature` and `frictionloss` where authored |
 
 Reserved for future: `ptu_head`, `dual_arm`. Continuum arms either
 discretize into the serial-chain shape or use a future `kind: continuum`
@@ -90,9 +90,9 @@ variant of the `arm` section.
 
 A robot has exactly one mobile base by construction. All robot-physical
 primitives of `mobile` live at its top level; adapter sub-blocks are reserved for
-adapter-specific wiring only. `actions` is a top-level field. `laser`, `radius` and `is_holonomic` are not authored and `footprint` only where the URDF collision is smaller than the robot, see "Where each value is authored". The
+adapter-specific wiring only. `actions` is a top-level field. `laser` and `radius` are not authored, `is_holonomic` only for a base without a drive controller, CHAMP gait or walking policy to derive it from, and `footprint` only where the URDF collision is smaller than the robot, see "Where each value is authored". The
 optional `nav2:` sub-block carries nav2-only wiring such as
-`global_observation` and `local_observation` (the cloud sources' `min_obstacle_height` and `max_obstacle_height`, 0.1 and 0.8 m by default). The global planner's settings come from the selected
+`global_observation` and `local_observation` (the cloud sources' `min_obstacle_height` and `max_obstacle_height`, 0.1 and 0.8 m by default). `local_observation.include` lists the sensor names whose multi-ring lidar and depth camera sources the local voxel layer takes, all of them when absent, and leaves the planar lidars of the 2D obstacle layer untouched. The global planner's settings come from the selected
 planner config. `arm`, `lift` and `gripper` are always a dict of named instances: single-arm robots use a dict with one entry (by convention named `arm`), dual-arm uses two (e.g. `left`, `right`), with no single-instance shorthand.
 
 ```yaml
@@ -102,6 +102,7 @@ mobile:                       # required, flat
   drive: true                 # optional, default true, false for a base that only seats the robot
   min_turning_radius: 0.0     # optional, m, default 0.0 (turns in place)
   climbs: [stairs]            # optional, default []
+  fall: {min_height: 0.5, max_roll: 0.8, max_pitch: 0.8}   # optional, m and rad, a walking base only
 
   footprint_padding: 0.1      # optional
   inflation_radius: 0.9       # optional, default: outer radius of the padded footprint or radius, + 0.4
@@ -134,6 +135,7 @@ mobile:                       # required, flat
 
   nav2:                       # optional, nav2-only wiring
     global_observation: {...}
+    local_observation: {include: [lidar_points], min_obstacle_height: 0.25}
 
   meshnav:                    # optional, meshnav-only wiring
     max_step: 0.2             # default 0.2 when climbs lists stairs, else 0.1
@@ -214,6 +216,10 @@ simulators apply raw, clamped to `effort`, after holding the spawn pose until th
 finite effort command. The robot's controllers must then command effort on that joint,
 rendering raises otherwise. flatsim always commands by position.
 
+`armature` (the rotor inertia reflected at the joint, kg m2, kg for a prismatic joint) and
+`frictionloss` (N m, N) are drive train terms with no URDF default. The served URDF carries
+them as params of the ros2_control joint only where `drives.<joint>` authors them.
+
 `velocity_limits` and `acceleration_limits` flow into nav2 controller configs
 via `Nav2KinematicsDerivedYAML` substitution; controller YAMLs reference them
 as `${max_linear_vel:-default}` etc. To override a specific controller without
@@ -252,12 +258,20 @@ source of the actuator limits: an axis it names replaces the same axis of
 `planar.velocity` or `planar.acceleration`, and the effective cap carries
 `limits` in their place. `velocity_limits` and `acceleration_limits` are
 clamped to it on every axis, and a file whose planner limit exceeds it warns in
-`robots_check`.
+`robots_check`. A file that authors `limits` and leaves out a planner limit
+plans with the authored `limits` in its place.
 
 `climbs` lists the world stair kinds (`stairs`, `escalator`) the base can
 drive through. Cross-level routing sends the robot through the boarding half of
 a stair only when its kind is listed, and an explicit `via` naming a stair the
 robot does not climb is an error. `go1` and `a1` climb stairs.
+
+`fall` marks a walking base as fallen when its base frame is lower than `min_height` m
+above the floor or rolled or pitched beyond `max_roll` or `max_pitch` rad. Each value is a
+number above 0, the angles at most pi, and the block takes exactly these three keys. A
+robot with a `fall` block gets a fall tracker from its robot manager, which reads the base
+frame pose in `map` at 10 Hz and reports one fall per episode. A base without the block
+cannot fall.
 
 `meshnav:` sets the traversal limits of the meshnav adapter: the largest height
 step and the steepest slope the base crosses, and the inflation around lethal
@@ -340,14 +354,14 @@ A value is written once, by its owner. The URDF (after `urdf_patches.yaml`) is t
 | Drive controller frames (`base_frame_id`, `odom_frame_id`) | `base_frame` of `model_params.yaml` and `mobile.odom_frame` | written by `overlay_drive_frames` in every simulator, `RobotView.drive_controller`, never in `control*.yaml` |
 | Flatsim pivot (`mobile.planar.pivot`) | `front` or `rear` in the `mobile` section, the number is the wheel joint x of the URDF | the flatsim drive model, provenance `urdf` |
 | Continuous actions (`mobile.actions.continuous`) | `mobile.velocity_limits` unless authored | the RL action space, `characterization` |
-| Controllers, command and odometry topics (`control.controllers`, `cmd_vel_topic`, `odom_topic`, `body.cmd_vel_topic`, `body.odom_topic`) | the control config: its `controller_manager` entries and the type of its drive controller | the simulators' controller spawn and odometry relay, the recorder |
+| Controllers, command and odometry topics (`control.controllers`, `cmd_vel_topic`, `odom_topic`, `body.cmd_vel_topic`, `body.odom_topic`) | the control config: its `controller_manager` entries and the type of its drive controller | the simulators' controller spawn and odometry remap, the recorder |
 | Sensors | the `sensor` blocks of the `assembly.yaml` components | `RobotView.effective_sensors` |
 | Acoustic profile and joint torque clamp (`acoustics.*`, `max_joint_torque_nm`) | `config/acoustic_profile.yaml`, an `acoustics` section authors only the keys that differ | `AcousticsSpec`, the acoustics publisher, `RobotView.power_profile` for the power publisher |
 | Power model wheels (`wheel_radius_m`, `num_wheels`) | the drive geometry and the drive controller's wheel joint count | `RobotView.power_profile`, the `power` section keeps the electrical and loss terms |
 | CHAMP gait speeds | `mobile.limits` velocity bounds, the rest of the gait in `champ/gait.yaml` | the CHAMP bringup's `gait_config`, written per instance by `champ.served_champ_files` |
 | CHAMP joint and link maps | the URDF: the four leg chains below the base frame, classified by their hip joint origins | the CHAMP bringup's `joints_map` and `links_map`, written per instance by `champ.served_champ_files` |
-| Footprint and radius (`mobile.footprint`, `mobile.radius`) | the URDF collision geometry | the convex ground outline of the base (`body.outline`) and the circumradius of the effective footprint, provenance `urdf`, overridable per instance, never authored in the `mobile` section (`footprint_padding` stays authored) |
-| Holonomy (`mobile.is_holonomic`) | the drive controller of `control.yaml` and `champ/gait.yaml` | true for a mecanum, swerve or omni drive controller or a CHAMP gait, false for diff drive or a base with `drive: false`, provenance `derived`, overridable per instance |
+| Footprint and radius (`mobile.footprint`, `mobile.radius`) | the URDF collision geometry | the convex ground outline of the base (`body.outline`), of every link at the standing pose of the walking policy for a robot with one, and the circumradius of the effective footprint, provenance `urdf`, overridable per instance, never authored in the `mobile` section (`footprint_padding` stays authored) |
+| Holonomy (`mobile.is_holonomic`) | the drive controller of `control.yaml`, `champ/gait.yaml` and the walking policy, the `mobile` section for a base with none of them | true for a mecanum, swerve or omni drive controller, a CHAMP gait or a walking policy, false for diff drive or a base with `drive: false`, provenance `derived`, overridable per instance |
 | Lift range (`lift.<name>.limits`), gripper effort (`gripper.<name>.max_effort`) | the lift or gripper joint's URDF `<limit>` | the direct adapters, authored only where a deliberate value differs from the URDF |
 | Lidar geometry (`mobile.laser`) | the lidar component's xacro arguments (a bracket on the part) or the URDF | read from the scan sensor of the rendered URDF on the primary lidar (the first `laserscan` sensor), never authored in the `mobile` section |
 | Arm chain links, chain joints and poses (`arm.<mount>.tip_link`, `chain`, `named_poses`, and `base_link` where the SRDF chain starts at the mount) | the SRDF group of the arm's `moveit.planning_group`: its `<chain>` links, its `group_state`s, and the non-fixed URDF joints between those links, provenance `derived`, `base_link`, other poses (`wave_*`) and the workspace stay authored | the arm adapters and task handlers, overridable per instance |
@@ -430,6 +444,12 @@ Every simulator spawns a joint at the `initial_value` of its ros2_control
 position state interface, so a legged robot's `urdf/base_hw/<name>.ros2_control.urdf`
 carries its standing pose there (see [`go1`](go1/urdf/base_hw/go1.ros2_control.urdf)).
 
+The Unitree humanoids [`g1`](g1/README.md), [`h1`](h1/README.md) and [`h1_2`](h1_2/README.md)
+walk under arena_legged policies. Their `config/policies/` declare `rl_gym`, the `policy`
+of their `assembly.yaml`, and `g1` also declares `rl_lab_v0`, which an instance selects as
+`robot:=g1[policy=rl_lab_v0]`. Their bringups start arena_legged's `scan_projector` and,
+unless `run_policy` is false, its `policy_runner` on the resolved variant.
+
 ### Gazebo bridge rows
 
 A robot has no bridge file. Gazebo's per-robot `parameter_bridge` takes its rows from the
@@ -460,6 +480,7 @@ defaults:
     - variant: sick_s300
       mount: front_laser
       overrides: {name: lidar_rear, topic: scan/rear}   # per-instance tuning lives HERE
+policy: rl_gym        # optional, default variant of config/policies/
 ```
 
 `accepts` is a set, not a scalar: a versatile mounting point (e.g. a top plate) may
@@ -467,6 +488,9 @@ accept several part types. When more than one mount accepts the same type, alloc
 preference among them follows mount DECLARATION ORDER in this file, first-declared
 wins. There is no separate `priority:` field; reorder the `mounts:` block itself to
 change preference.
+
+`policy` names the variant of `config/policies/` an instance walks under when its request
+names none, see "`config/policies/<variant>.yaml`" below.
 
 Requests (`robot:=name[lidar=x,...]`) resolve against this file with replace-on-touch
 semantics; see the grammar section in
@@ -507,6 +531,34 @@ caps: {}
 
 `robot:=rbvogui_plus`, `rbvogui_plus[...]`, setup file and fleet entries and scenario `robots:` entries expand in `SetupFile.Config.parse` to the base robot with the preset's `parts` (the directives of `assembly.yaml` requests) and `caps` (`<cap>.<path>` overrides) merged under the entry's own brackets, which win wherever both touch the same socket, type or cap path. The base robot and every part must exist and place, or loading the preset raises. `robots_catalog`, `RobotIdentifier.listall` and `arena robot` list a preset as a robot with its base and parts, and its submodules are those of the base and of the components its parts place.
 
+### `config/policies/<variant>.yaml`: walking policy variants
+
+A robot that walks under a learned policy declares each policy as one file in
+`config/policies/`, the file stem being the variant name. The file is the policy contract
+of [arena_legged](../../arena_legged/README.md#contract-yaml), whose `assembly:` block
+arena_robots reads ([`arena_robots.policies`](../arena_robots/policies.py)):
+
+```yaml
+joint_scope: legs_only        # legs_only or whole_body
+joint_names: [...]
+default_angles: [...]
+assembly:                     # optional
+  drives:                     # merged over the drives section of caps.yaml
+    left_knee_joint: {kp: 150.0, kd: 4.0, armature: 0.01, frictionloss: 0.1}
+  mobile:                     # merged over the mobile section of caps.yaml
+    limits: {velocity: {angular: [-0.2, 0.2]}}
+```
+
+An instance resolves one variant: the `policy` of its setup entry, else the `policy` of
+`assembly.yaml`. A name the robot does not declare raises with the declared ones, and so
+does a `policy` on a robot without `config/policies/`. The resolved variant shapes the
+instance: `default_angles` become the `initial_value` of the named joints in the rendered
+and served URDF, `assembly.drives` and `assembly.mobile` are deep-merged over the
+`drives` and `mobile` sections before overrides, and the simulators add a
+`policy_controller` (`position_controllers/JointGroupPositionController` over
+`joint_names`) to the control config and its spawn list, dropping `upper_body_controller`
+for a `whole_body` policy. `RobotCaps.snapshot()` records the variant under `request`.
+
 ## Optional files
 
 | Path | Purpose |
@@ -514,7 +566,7 @@ caps: {}
 | `urdf/<name>.urdf.xacro` | robot description; mesh refs use `package://arena_robots/robots/<name>/meshes/…` or a fixed upstream package (`package://jackal_description/…`) |
 | `meshes/` | STL/DAE/OBJ files, normally a git submodule under `github.com/arena-robots/<name>` (opt-in via `arena feature robots add <name>`) |
 | `launch/` | robot-specific launch files (e.g. nav2 overrides) |
-| `launch/bringup.launch.py` | per-robot sidecar (a legged robot's gait controller, `cmd_vel` to joint trajectories), included by `RobotManager` once per spawn inside the robot namespace in every simulator, gated only on the file existing, with launch arguments `base_frame`, `use_sim_time` and the required `urdf_path`, the served URDF of the instance (the CHAMP bringups of `a1` and `go1` read their robot description from it and also require `joints_map`, `links_map` and `gait_config`) |
+| `launch/bringup.launch.py` | per-robot sidecar (a legged robot's gait controller, `cmd_vel` to joint trajectories), included by `RobotManager` once per spawn inside the robot namespace in every simulator, gated only on the file existing, with launch arguments `base_frame`, `use_sim_time` and the required `urdf_path`, the served URDF of the instance (the CHAMP bringups of `a1` and `go1` read their robot description from it and also require `joints_map`, `links_map` and `gait_config`), and for an instance with a policy variant also `odom_frame` (the instance's odometry frame, which the scan projector levels against at the `model_params.yaml` `z_offset` until it resolves), `policy` (the assembly default when empty), `contract_path`, `sim_tick_s` (the simulator exchange step the variant's `control_dt_s` must be a whole multiple of) and `run_policy` (false where the simulator drives the base and not the legs). The Unitree humanoids' files are wrappers that only name their robot for the shared `arena_legged.bringup.legged_bringup_description(robot)` |
 | `README.md` | free-form robot docs (upstream references, env vars, etc.) |
 
 ## Meshes

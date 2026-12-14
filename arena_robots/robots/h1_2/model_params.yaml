@@ -1,0 +1,7 @@
+robot_model: h1_2
+base_frame: pelvis
+z_offset: 1.0151
+control:
+  mode: ros2_control
+  config: package://arena_robots/robots/h1_2/control.yaml
+  cmd_vel_topic: cmd_vel_stamped

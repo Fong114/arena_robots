@@ -14,7 +14,7 @@ from arena_robots import ARENA_ROBOTS_DIR, preset
 from arena_robots.inline import parse_inline_override
 
 # Config fields a morphology directive must not shadow.
-_RESERVED_TYPES = frozenset({'robot', 'name', 'count', 'parts', 'frames', 'adapters', 'caps', 'extra'})
+_RESERVED_TYPES = frozenset({'robot', 'name', 'count', 'parts', 'frames', 'adapters', 'caps', 'extra', 'policy'})
 # Bare keys routed straight to extra (identity-lane, consumed by Robot.parse).
 _EXTRA_KEYS = frozenset({'pos'})
 
@@ -28,6 +28,7 @@ class Config:
     parts: dict[str, list[str]] = attrs.field(factory=dict)  # lhs (mount or type) -> raw value strings
     frames: dict[str, str] = attrs.field(factory=dict)  # mount -> frame stem override
     adapters: dict[str, str] = attrs.field(factory=dict)  # cap -> adapter kind
+    policy: str | None = None  # optional assembly policy variant
     caps: dict[str, typing.Any] = attrs.field(factory=dict)  # '<cap>.<path>' -> value or operation
     extra: dict[str, typing.Any] = attrs.field(factory=dict)  # extra arbitrary data
 
@@ -68,6 +69,9 @@ class Config:
                 continue
             if k in ('robot', 'name'):
                 fields[k] = v
+                continue
+            if k == 'policy':
+                fields['policy'] = str(v)
                 continue
             if k in _EXTRA_KEYS:
                 extra[k] = v

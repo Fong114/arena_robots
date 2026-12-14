@@ -155,6 +155,7 @@ class AssemblySpec:
     render as ``${prefix}${mount}_link``). Defaults to ``robot_`` (the Robotnik-family
     convention rbtheron/rbrobout/rbvogui all share); a chassis with no such convention
     (mpo700) declares ``prefix: ""`` here to match its own xacro's ``prefix`` arg default."""
+    policy: str | None = None
 
     @classmethod
     def parse(cls, data: dict[str, typing.Any]) -> AssemblySpec:
@@ -206,7 +207,9 @@ class AssemblySpec:
 
         power_raw = data.get('power')
         power = PowerSpec.parse(power_raw) if power_raw is not None else None
-        return cls(mounts=mounts, defaults=defaults, power=power, prefix=str(data.get('prefix', 'robot_')))
+        policy_raw = data.get('policy')
+        policy = str(policy_raw) if policy_raw is not None else None
+        return cls(mounts=mounts, defaults=defaults, power=power, prefix=str(data.get('prefix', 'robot_')), policy=policy)
 
 
 @attrs.define

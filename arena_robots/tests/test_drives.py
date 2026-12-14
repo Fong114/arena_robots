@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
-from arena_robots import urdf_facts
-from arena_robots.caps import RobotCaps, simulators_honoring
+from arena_robots import served_urdf, urdf_facts
+from arena_robots.caps import DriveSpec, DrivesSpec, RobotCaps, _check_drives, simulators_honoring
 from arena_robots.override_paths import override_paths
 from arena_robots.Robot import RobotIdentifier
 
@@ -101,6 +102,34 @@ def test_served_urdf_carries_the_gains_and_swaps_effort_commanded_joints(xacro):
     assert {param.get("name"): float(param.text or "") for param in calf.findall("param")} == {"kp": 30.0, "kd": pytest.approx(177.75), "effort": pytest.approx(35.55)}
     assert [command.get("name") for command in calf.findall("command_interface")] == ["effort"]
     assert [command.get("name") for command in thigh.findall("command_interface")] == ["position"]
+
+
+_SHOULDER = {"kp": 400.0, "kd": 20.0, "effort": 40.0, "command": "position"}
+
+
+@pytest.mark.parametrize(("armature", "frictionloss"), [(0.01, 0.1), (0.2, 0.0)])
+def test_a_drive_entry_reads_the_drive_train_terms_it_authors(armature: float, frictionloss: float):
+    drives = DrivesSpec(path=Path("caps.yaml"), raw={"shoulder": {**_SHOULDER, "armature": armature, "frictionloss": frictionloss}, "lift": dict(_SHOULDER)})
+    shoulder, lift = drives.joint("shoulder"), drives.joint("lift")
+    assert (shoulder.armature, shoulder.frictionloss) == (armature, frictionloss)
+    assert (lift.armature, lift.frictionloss) == (None, None)
+
+
+@pytest.mark.parametrize("key", served_urdf.DRIVE_TRAIN_KEYS)
+def test_a_drive_entry_rejects_a_negative_drive_train_term(key: str):
+    _check_drives({"shoulder": {**_SHOULDER, key: 0.0}}, "caps.yaml")
+    with pytest.raises(ValueError, match=f"drives.shoulder.{key}"):
+        _check_drives({"shoulder": {**_SHOULDER, key: -1.0}}, "caps.yaml")
+
+
+@pytest.mark.parametrize(("armature", "frictionloss"), [(0.01, 0.1), (0.2, 0.0)])
+def test_the_served_urdf_carries_only_the_drive_train_terms_a_drive_authors(armature: float, frictionloss: float):
+    root = ET.fromstring(_URDF)
+    drives = {"shoulder": DriveSpec(**_SHOULDER, armature=armature, frictionloss=frictionloss), "lift": DriveSpec(**_SHOULDER)}
+    served_urdf._apply_drives(root, drives)
+    params = {joint.get("name"): {param.get("name"): float(param.text or "") for param in joint.findall("param")} for control in root.iter("ros2_control") for joint in control.findall("joint")}
+    assert params["shoulder"] == {"kp": _SHOULDER["kp"], "kd": _SHOULDER["kd"], "effort": _SHOULDER["effort"], "armature": armature, "frictionloss": frictionloss}
+    assert params["lift"] == {"kp": _SHOULDER["kp"], "kd": _SHOULDER["kd"], "effort": _SHOULDER["effort"]}
 
 
 def test_effort_commanded_legs_under_a_position_controller_fail_validation(xacro):

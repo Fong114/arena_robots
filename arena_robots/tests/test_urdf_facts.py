@@ -172,13 +172,13 @@ def test_drive_controller_is_the_listed_wheel_controller() -> None:
     assert params["left_wheel_names"] == ["front_left_wheel_joint", "rear_left_wheel_joint"]
 
 
-@pytest.mark.parametrize("robot", ("a1", "go1"))
+@pytest.mark.parametrize("robot", ("a1", "go1", "g1", "h1", "h1_2"))
 def test_a_legged_robot_has_no_drive_controller(robot: str) -> None:
     assert drive_controller(yaml.safe_load((ROBOTS_DIR / robot / "control.yaml").read_text())) is None
 
 
 DERIVED_KEYS = frozenset({"wheel_radius", "wheel_separation", "wheel_positions_x", "wheel_positions_y", "wheel_angles", "kinematics.wheels_radius", "kinematics.sum_of_robot_center_projection_on_X_Y_axis", "wheelbase", "traction_track_width", "steering_track_width", "traction_wheels_radius"})
-WHEELED = sorted(path.name.removesuffix("_default.urdf") for path in GOLDEN_DIR.glob("*_default.urdf") if path.name not in ("a1_default.urdf", "go1_default.urdf"))
+WHEELED = sorted(path.name.removesuffix("_default.urdf") for path in GOLDEN_DIR.glob("*_default.urdf") if path.name not in ("a1_default.urdf", "go1_default.urdf", "g1_default.urdf", "h1_default.urdf", "h1_2_default.urdf"))
 
 
 @pytest.mark.parametrize("robot", WHEELED)
@@ -282,6 +282,20 @@ def test_outline_includes_fixed_links_and_stl_and_excludes_links_behind_revolute
     assert min(xs) == pytest.approx(-0.5)
     assert max(ys) == pytest.approx(0.25)
     assert min(ys) == pytest.approx(-0.25)
+
+
+def test_outline_at_joint_positions_places_every_link_at_its_pose() -> None:
+    urdf = """<robot name="arm">
+      <link name="base_link"><collision><geometry><box size="0.2 0.2 0.2"/></geometry></collision></link>
+      <link name="arm"><collision><origin xyz="0.5 0 0"/><geometry><box size="1.0 0.1 0.1"/></geometry></collision></link>
+      <joint name="shoulder" type="revolute"><parent link="base_link"/><child link="arm"/><axis xyz="0 0 1"/></joint>
+    </robot>"""
+    assert max(y for _, y in collision_outline(urdf, "base_link")) == pytest.approx(0.1)
+    posed = collision_outline(urdf, "base_link", positions={"shoulder": math.pi / 2})
+    assert posed is not None
+    assert max(y for _, y in posed) == pytest.approx(1.0)
+    assert max(x for x, _ in posed) == pytest.approx(0.1)
+    assert max(x for x, _ in collision_outline(urdf, "base_link", positions={})) == pytest.approx(1.0)
 
 
 def test_outline_reads_ascii_stl_and_honors_mesh_scale(tmp_path: Path) -> None:
